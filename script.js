@@ -23,8 +23,23 @@
   const field = window.signalField;
   const soundToggle = document.querySelector("#sound-toggle");
   const orbitalMillisecondsPerSecond = 120 * 60 * 1000;
+  const closeupOrbitalMillisecondsPerSecond = 90 * 60 * 1000;
   const satelliteOrbitStart = 6;
-  const earthObservationStart = 71;
+  const sectionExitStart = 31;
+  const sectionExitDuration = 6;
+  const earthObservationStart = sectionExitStart + 4;
+  const earthObservationRevealDuration = 7;
+  const earthObservationFade = .18;
+  const continentRevealStart = earthObservationStart + earthObservationRevealDuration + earthObservationFade;
+  const continentRevealDuration = 6;
+  const closeupStart = continentRevealStart + continentRevealDuration;
+  const closeupDuration = 6;
+  const binarySectionStart = 57;
+  const binaryTransitionEnd = 62;
+  const binaryRainStart = binaryTransitionEnd + .6;
+  const binarySectionEnd = 73;
+  const pullbackDuration = 6;
+  const orbitalDecelerationDuration = 1.6;
   const permissionStart = 5;
   const allowTap = 6.65;
   const globeStart = 7;
@@ -33,6 +48,7 @@
   const globeZoomEnd = globeZoomStart + globeZoomDuration;
   const initialGlobeRadiusRatio = .117;
   const finalGlobeRadiusRatio = .215;
+  const closeupGlobeRadiusRatio = .37;
   const satelliteRevealDuration = 2.8;
   const gnssAltitudeScale = .0017;
   const earthObservationAltitudeScale = .02;
@@ -174,11 +190,75 @@
   }
 
   function orbitalDate(elapsed) {
-    return new Date(orbitalEpoch.getTime() + elapsed * orbitalMillisecondsPerSecond);
+    const before = Math.min(elapsed, closeupStart);
+    const closeupElapsed = Math.max(0, elapsed - closeupStart);
+    const ramp = Math.min(closeupElapsed / orbitalDecelerationDuration, 1);
+    // The integral of smoothstep keeps the propagated date continuous while the rate falls.
+    const deceleration = orbitalDecelerationDuration * (ramp ** 3 - .5 * ramp ** 4);
+    const afterRamp = Math.max(0, closeupElapsed - orbitalDecelerationDuration);
+    const rateDifference = orbitalMillisecondsPerSecond - closeupOrbitalMillisecondsPerSecond;
+    return new Date(orbitalEpoch.getTime()
+      + (before + ramp * orbitalDecelerationDuration) * orbitalMillisecondsPerSecond
+      - deceleration * rateDifference + afterRamp * closeupOrbitalMillisecondsPerSecond);
+  }
+
+  function globeRadiusRatio(elapsed) {
+    const opening = sequence.ease((elapsed - globeZoomStart) / globeZoomDuration);
+    const closeup = sequence.ease((elapsed - closeupStart) / closeupDuration);
+    return initialGlobeRadiusRatio + (finalGlobeRadiusRatio - initialGlobeRadiusRatio) * opening
+      + (closeupGlobeRadiusRatio - finalGlobeRadiusRatio) * closeup;
   }
 
   function ingressAt(elapsed) {
-    return sequence.ease((elapsed - 16) / 11) * (1 - sequence.ease((elapsed - 62) / 9));
+    const firstSection = sequence.ease((elapsed - 16) / 11)
+      * (1 - sequence.ease((elapsed - sectionExitStart) / sectionExitDuration));
+    const binarySection = .92 * binaryEntryAt(elapsed);
+    return Math.max(firstSection, binarySection);
+  }
+
+  function binaryEntryAt(elapsed) {
+    return sequence.ease((elapsed - binarySectionStart) / (binaryTransitionEnd - binarySectionStart))
+      * (1 - pullbackAt(elapsed));
+  }
+
+  function pullbackAt(elapsed) {
+    return sequence.ease((elapsed - binarySectionEnd) / pullbackDuration);
+  }
+
+  const globeTurnDuration = sequence.scanStart - binarySectionEnd - 1;
+  const secondTurnEnd = sequence.scanStart + globeTurnDuration;
+
+  function globeTurnsAt(elapsed) {
+    const time = Math.max(0, elapsed - binarySectionEnd);
+    const accelerationTime = Math.min(time, 2);
+    return (time - accelerationTime + accelerationTime ** 2 / 4) / globeTurnDuration;
+  }
+
+  function scoreAt(t) {
+    const ease = sequence.ease;
+    const interval = (start, end, attack, release) => ease((t - start) / attack) * (1 - ease((t - end + release) / release));
+    const opening = interval(0, 5, 1, .8);
+    const emergence = interval(globeStart, 16, 2, 2);
+    const atmosphere = interval(16, sectionExitStart, 3, 2);
+    const constellation = interval(sectionExitStart, binaryRainStart, 3, 2);
+    const transfer = interval(binaryRainStart, binarySectionEnd, 1.8, 1.35);
+    const rotating = interval(binarySectionEnd, secondTurnEnd, 2.2, 2);
+    const collapse = interval(secondTurnEnd, secondTurnEnd + 6, 1, 1.25);
+    const map = interval(sequence.mapStart, sequence.captionStart, .55, 1);
+    const { index, gathering, tick } = sequence.mapSound(t);
+    const dataTick = transfer ? sequence.binarySound(t - binaryRainStart) : 0;
+    const orbitPhase = .5 + .5 * Math.sin(globeTurnsAt(t) * 2 * Math.PI);
+    return {
+      bass: [52 + 15 * emergence + 13 * atmosphere + 19 * rotating - 17 * collapse + 4 * index * map,
+        .08 * opening + .15 * emergence + .065 * atmosphere + .105 * constellation + .035 * transfer
+          + rotating * (.07 + .045 * orbitPhase) + .12 * collapse + .065 * map],
+      glass: [218 + 52 * constellation + 96 * orbitPhase * rotating + 210 * collapse,
+        .045 * emergence + .045 * constellation + .09 * rotating + .055 * collapse],
+      tick: [740 + 280 * transfer + 82 * index * map, .16 * dataTick + .15 * tick * map],
+      noise: [370 + 850 * atmosphere + 1500 * transfer + 900 * gathering * map,
+        .16 * atmosphere + transfer * (.17 + .19 * dataTick) + .25 * gathering * map],
+      pan: rotating * (orbitPhase * 2 - 1) * .57
+    };
   }
 
   const appearanceSchedules = new Map();
@@ -191,7 +271,7 @@
         satellite, time: globeZoomEnd + satelliteRevealDuration * index / gnss.length, altitude: gnssAltitudeScale
       })),
       ...earthObservationSatellites.map((satellite, index) => ({
-        satellite, time: earthObservationStart + 7 * index / earthObservationSatellites.length,
+        satellite, time: earthObservationStart + earthObservationRevealDuration * index / earthObservationSatellites.length,
         altitude: earthObservationAltitudeScale
       }))
     ];
@@ -209,7 +289,8 @@
     for (let step = 0; step <= 540; step++) {
       const t = 15 + step / 10;
       updateSatellitePositions(gpsSatellites, orbitalDate(t));
-      const view = field.camera(recordingWidth, recordingHeight, recordingWidth * finalGlobeRadiusRatio, ingressAt(t));
+      const entry = binaryEntryAt(t);
+      const view = field.camera(recordingWidth, recordingHeight, recordingWidth * globeRadiusRatio(t), ingressAt(t), .06 * entry, 1 + .6 * entry);
       const candidates = [];
       const visible = new Set();
       for (const satellite of gpsSatellites) {
@@ -258,11 +339,14 @@
 
     const labels = [];
     const opacity = 1 - .16 * ingress;
+    const lowOrbitFocus = binaryEntryAt(elapsed);
     const voices = new Set(state.waves.map(({ id }) => id));
     ctx.save();
     ctx.font = '6.5px ui-monospace, monospace';
     for (const { satellite, time, altitude } of visible) {
-      const reveal = sequence.ease((elapsed - time) / (altitude === gnssAltitudeScale ? .65 : .18));
+      const isGnss = altitude === gnssAltitudeScale;
+      const focus = isGnss ? 1 - .68 * lowOrbitFocus : 1 + .24 * lowOrbitFocus;
+      const reveal = sequence.ease((elapsed - time) / (isGnss ? .65 : earthObservationFade)) * focus;
       const history = orbitHistory(satellite, date, altitude);
       const world = satellite.position.world;
       const head = view.occulted(...world) ? null : view.project(...world);
@@ -271,8 +355,9 @@
         const from = history[i - 1];
         const to = i === history.length ? world : history[i];
         const age = i / history.length;
-        ctx.lineWidth = .22 + .15 * age;
-        ctx.strokeStyle = `rgba(218,218,224,${opacity * reveal * (emphasized ? .33 : .23) * age ** 3.2})`;
+        ctx.lineWidth = .28 + .22 * age + .05 * lowOrbitFocus;
+        const trailOpacity = (emphasized ? .42 : .31) + .06 * lowOrbitFocus;
+        ctx.strokeStyle = `rgba(226,226,231,${opacity * reveal * trailOpacity * age ** 2.8})`;
         // Subdivide for the globe and near plane so hidden sections cannot bridge the limb.
         ctx.beginPath();
         let penDown = false;
@@ -294,7 +379,7 @@
       const [x, y] = head;
       if (x < 3 || x > view.width - 3 || y < 3 || y > view.height - 27) continue;
       ctx.lineWidth = emphasized ? .76 : .53;
-      ctx.strokeStyle = `rgba(244,244,247,${opacity * reveal * .88})`;
+      ctx.strokeStyle = `rgba(244,244,247,${Math.min(1, opacity * reveal * .88)})`;
       ctx.beginPath();
       ctx.moveTo(x - 2, y);
       ctx.lineTo(x + 2, y);
@@ -369,7 +454,7 @@
     const elapsed = state.progress * currentConfig().duration;
 
     let orbitDate;
-    if (elapsed >= satelliteOrbitStart && elapsed < 80) {
+    if (elapsed >= satelliteOrbitStart && elapsed < sequence.scanStart + 2.7) {
       const scheduled = elapsed >= 15 ? passages() : [];
       state.waves = scheduled.filter((wave) => elapsed >= wave.start && elapsed < wave.end);
       orbitDate = orbitalDate(elapsed);
@@ -383,20 +468,52 @@
 
     const globeMorph = sequence.ease((elapsed - globeStart) / 1.75);
     const ingress = ingressAt(elapsed);
-    const openingZoom = sequence.ease((elapsed - globeZoomStart) / globeZoomDuration);
-    const radiusRatio = initialGlobeRadiusRatio + (finalGlobeRadiusRatio - initialGlobeRadiusRatio) * openingZoom;
-    const radius = 13 + (width * radiusRatio - 13) * globeMorph;
+    const radius = 13 + (width * globeRadiusRatio(elapsed) - 13) * globeMorph;
     if (globeMorph < 1) {
       const dotOpacity = 1 - sequence.ease(globeMorph / .67);
       drawLocationMarker(drawCtx, width / 2, height / 2, dotOpacity, radius / 13);
     }
 
-    if (globeMorph > 0 && elapsed < 80) {
-      const view = field.camera(width, height, radius, ingress);
-      field.drawVolume(drawCtx, view, elapsed, sequence.ease(globeMorph / .64), ingress, state.waves, currentConfig());
-      drawOrbits(drawCtx, view, elapsed, ingress, orbitDate);
+    if (globeMorph > 0 && elapsed < sequence.mapStart) {
+      const binaryEntry = binaryEntryAt(elapsed);
+      const returnToDot = sequence.ease((elapsed - secondTurnEnd) / 6);
+      const turnProgress = globeTurnsAt(elapsed);
+      const rotation = elapsed < binarySectionEnd ? null : -2 * Math.PI * turnProgress;
+      const view = field.camera(width, height, radius, ingress, .06 * binaryEntry, 1 + .6 * binaryEntry, rotation);
+      const continents = sequence.ease((elapsed - continentRevealStart) / continentRevealDuration);
+      const atmosphereOpacity = 1 - .52 * binaryEntry;
+      const particleOpacity = 1 - sequence.ease((elapsed - sequence.scanStart) / 2.7);
+      if (particleOpacity > 0) {
+        drawCtx.save();
+        drawCtx.globalAlpha *= particleOpacity;
+        field.drawVolume(drawCtx, view, elapsed, sequence.ease(globeMorph / .64), ingress, state.waves, currentConfig(), continents, atmosphereOpacity);
+        if (elapsed >= binaryRainStart && elapsed < binarySectionEnd) {
+          sequence.drawBinaryRain(drawCtx, view, elapsed - binaryRainStart, binarySectionEnd - binaryRainStart, ingress);
+        }
+        drawOrbits(drawCtx, view, elapsed, ingress, orbitDate);
+        drawCtx.restore();
+      }
+      const dotBlend = sequence.ease((returnToDot - .55) / .45);
+      if (elapsed >= sequence.scanStart && dotBlend < 1) {
+        const globeScale = .045 ** returnToDot;
+        drawCtx.save();
+        drawCtx.translate(width / 2, height / 2);
+        drawCtx.scale(globeScale, globeScale);
+        drawCtx.translate(-width / 2, -height / 2);
+        drawCtx.globalAlpha *= 1 - dotBlend;
+        sequence.drawFragmentGlobe(drawCtx, view, elapsed, field);
+        drawCtx.restore();
+      }
+      if (dotBlend > 0) {
+        const dotOpacity = dotBlend;
+        drawLocationMarker(drawCtx, width / 2, height / 2, dotOpacity, .4 + .6 * dotBlend);
+      }
     }
-    if (elapsed >= 80) sequence.draw(drawCtx, width, height, elapsed);
+    if (elapsed >= sequence.mapStart) {
+      sequence.drawMap(drawCtx, width, height, elapsed);
+      drawLocationMarker(drawCtx, width / 2, height / 2, 1);
+      sequence.drawLocationCaption(drawCtx, width, height, elapsed);
+    }
     if (elapsed >= permissionStart && elapsed < globeStart) drawPermissionPrompt(drawCtx, width, height, elapsed);
   }
 
@@ -441,6 +558,11 @@
       if (!field.appearanceBeep(event.satellite.catalogId, offset)) return;
       nextOffset = offset + .024;
     }
+    for (const [index, time] of sequence.typingTimes.entries()) {
+      if (time <= state.beepThrough || time < elapsed - .09) continue;
+      if (time > horizon) break;
+      if (!field.typingClick(index, Math.max(0, time - elapsed))) return;
+    }
     state.beepThrough = horizon;
   }
 
@@ -456,7 +578,7 @@
       }
       draw();
       const elapsed = state.progress * duration;
-      field.sonify(state.waves, elapsed, state.startedAt !== null, sequence.imageReading(elapsed));
+      field.sonify(state.waves, elapsed, state.startedAt !== null, sequence.imageReading(elapsed), scoreAt(elapsed));
       if (state.startedAt !== null) scheduleBeeps(elapsed);
       if (state.recording) {
         draw(recordingContext);
@@ -540,7 +662,7 @@
     const muted = togglePreviewSound();
     if (state.recording) return;
     const elapsed = state.progress * currentConfig().duration;
-    field.sonify(state.waves, elapsed, state.startedAt !== null, sequence.imageReading(elapsed));
+    field.sonify(state.waves, elapsed, state.startedAt !== null, sequence.imageReading(elapsed), scoreAt(elapsed));
     if (!muted && state.startedAt !== null) {
       state.beepThrough = elapsed;
       scheduleBeeps(elapsed);

@@ -1,10 +1,9 @@
 window.performanceSequence = (() => {
-  const blue = "#63b8ff";
-  const white = "#eeedf3";
-  const accent = "#f7f7f7";
   const turn = Math.PI * 2;
   const landsatImage = new Image();
   landsatImage.src = window.landsatNewYorkImage;
+  const worldImage = new Image();
+  worldImage.src = window.blueMarbleImage;
   const clamp = (v) => Math.max(0, Math.min(1, v));
   const ease = (value) => {
     const t = clamp(value);
@@ -18,38 +17,101 @@ window.performanceSequence = (() => {
     return ((hash ^ (hash >>> 13)) >>> 0) / 4294967296;
   }
 
-  function dot(ctx, x, y, radius, color) {
-    ctx.beginPath();
-    ctx.arc(x, y, radius, 0, turn);
-    ctx.fillStyle = color;
-    ctx.fill();
-  }
-
   function texture(size) {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = size;
     return canvas;
   }
 
-  const dust = texture(768);
-  const dustInk = dust.getContext("2d");
-  for (let i = 0; i < 10800; i++) {
-    const opacity = .028 + Math.pow(noise(4 * i + 2), 5) * .35;
-    dustInk.fillStyle = `rgba(212,211,224,${opacity})`;
-    const size = .55 + noise(4 * i + 3) * 1.75;
-    dustInk.fillRect(noise(4 * i) * 768, noise(4 * i + 1) * 768, size, size);
-  }
-
-  function drawDust(ctx, w, h, opacity) {
-    const zoom = Math.max(w, h);
-    ctx.save();
-    ctx.globalAlpha *= opacity;
-    ctx.drawImage(dust, (w - zoom) / 2, (h - zoom) / 2, zoom, zoom);
-    ctx.restore();
-  }
-
   let raster;
   const columns = 96;
+  const scanStart = 84;
+  const mapStart = 105;
+  const captionStart = 140;
+  const captionTitle = "You are here";
+  const captionCoordinates = "40.80969° N, 73.96365° W";
+  const titleKeyInterval = .105;
+  const coordinateKeyInterval = .07;
+  const coordinatesDelay = 1.5;
+  const typingTimes = [
+    ...Array.from(captionTitle, (_, index) => captionStart + index * titleKeyInterval),
+    ...Array.from(captionCoordinates, (_, index) => captionStart + coordinatesDelay + (index + 1) * coordinateKeyInterval)
+  ];
+
+  let globeTiles;
+  let collageImage;
+
+  function drawFragmentGlobe(ctx, view, t, field) {
+    if (!worldImage.naturalWidth) return;
+    if (!globeTiles) {
+      collageImage = document.createElement("canvas");
+      collageImage.width = worldImage.naturalWidth;
+      collageImage.height = worldImage.naturalHeight;
+      const collageInk = collageImage.getContext("2d");
+      collageInk.filter = "grayscale(100%) brightness(122%)";
+      collageInk.drawImage(worldImage, 0, 0);
+      globeTiles = [];
+      const position = (lat, lon, radius = 1) => field.worldPosition({
+        x: Math.cos(lat) * Math.cos(lon), y: Math.cos(lat) * Math.sin(lon), z: Math.sin(lat)
+      }, radius);
+      const rows = 30;
+      const equatorialColumns = 40;
+      const step = Math.PI / rows;
+      for (let row = 0; row < rows; row++) {
+        const lat = -Math.PI / 2 + (row + .5) * step;
+        const count = Math.max(1, Math.round(equatorialColumns * Math.cos(lat)));
+        const longitudeStep = turn / count;
+        for (let col = 0; col < count; col++) {
+          const id = row * 79 + col;
+          const lon = -Math.PI + (col + .5) * longitudeStep;
+          const center = position(lat, lon);
+          const height = 1 + (noise(id + 341) - .5) * .12;
+          const raised = center.map((coordinate) => coordinate * height);
+          const displayScale = 1 + .42 * ease((height - 1) / .06);
+          const halfWidth = longitudeStep * mix(.435, .49, noise(id + 24));
+          const halfHeight = step * mix(.42, .49, noise(id + 39));
+          const east = position(lat, lon + halfWidth, height);
+          const north = position(lat + halfHeight, lon, height);
+          const u = (lon + Math.PI - halfWidth) / turn;
+          const v = .5 - (lat + halfHeight) / Math.PI;
+          globeTiles.push({ id, center, raised, east, north, displayScale, u, v,
+            du: 2 * halfWidth / turn, dv: 2 * halfHeight / Math.PI });
+        }
+      }
+    }
+    const assembly = ease((t - scanStart) / 3.2);
+    const fade = 1 - ease((t - (mapStart - .8)) / .8);
+    const { width: imageWidth, height: imageHeight } = collageImage;
+    const visibleTiles = [];
+    for (const { id, center, raised, east, north, displayScale, u, v, du, dv } of globeTiles) {
+      const reveal = ease((assembly - noise(id + 58) * .72) / .28);
+      if (!reveal || view.occulted(...center)) continue;
+      const origin = view.project(...raised);
+      const right = view.project(...east);
+      const top = view.project(...north);
+      if (!origin || !right || !top) continue;
+      const [x, y] = origin;
+      const dx = right[0] - x;
+      const dy = right[1] - y;
+      const ux = x - top[0];
+      const uy = y - top[1];
+      if (dx * uy - dy * ux < .4) continue;
+      const scatter = (.30 + 1 - reveal) * 15 * (noise(id + 546) - .5);
+      const limbFade = ease((dx * uy - dy * ux) / 3);
+      visibleTiles.push({ depth: origin[2], opacity: fade * reveal * limbFade,
+        x: x + scatter, y: y - scatter, dx: dx * displayScale, dy: dy * displayScale,
+        ux: ux * displayScale, uy: uy * displayScale, u, v, du, dv });
+    }
+    visibleTiles.sort((a, b) => a.depth - b.depth);
+    for (const { opacity, x, y, dx, dy, ux, uy, u, v, du, dv } of visibleTiles) {
+      ctx.save();
+      ctx.globalAlpha *= opacity;
+      ctx.transform(dx, dy, ux, uy, x, y);
+      ctx.drawImage(collageImage, u * imageWidth, v * imageHeight, du * imageWidth, dv * imageHeight, -1, -1, 2, 2);
+      ctx.restore();
+    }
+    field.drawReceiver(ctx, view, fade * assembly, 1.55);
+  }
 
   function imageData() {
     if (raster || !landsatImage.complete || !landsatImage.naturalWidth) return raster;
@@ -65,10 +127,10 @@ window.performanceSequence = (() => {
   }
 
   function imageReading(t) {
-    if (t < 80 || t >= 145) return null;
+    if (t < scanStart || t >= captionStart) return null;
     const samples = imageData();
     if (!samples) return null;
-    const offset = Math.min(samples.length - columns, Math.floor((t - 80) * 141));
+    const offset = Math.min(samples.length - columns, Math.floor((t - scanStart) * 141));
     let density = 0;
     let weight = 0;
     let luma = 0;
@@ -78,163 +140,285 @@ window.performanceSequence = (() => {
       weight += value * (column / (columns - 1) * 2 - 1);
       for (let bit = 0; bit < 8; bit++) density += (value >> bit) & 1;
     }
-    return { luma: luma / columns, density: density / (8 * columns), pan: luma ? weight / luma : 0 };
+    const envelope = ease((t - scanStart) / 2) * (1 - ease((t - 137) / 8));
+    return { luma: luma / columns, density: density / (8 * columns), pan: luma ? weight / luma : 0, envelope };
   }
 
-  function particleArc(ctx, x, y, radius, count, seed, angle, u) {
-    for (let i = 0; i < count; i++) {
-      const index = seed + i * 3;
-      const a = noise(index) * angle;
-      const distance = radius + (noise(index + 1) - .5) * u * 12;
-      const intensity = noise(index + 2);
-      ctx.fillStyle = intensity > .991 ? accent : `rgba(228,227,240,${.08 + intensity * .50})`;
-      const mark = (.68 + intensity * 1.26) * u;
-      ctx.fillRect(x + Math.cos(a) * distance, y + Math.sin(a) * distance, mark, mark);
-    }
-  }
+  function drawBinaryRain(ctx, view, elapsed, duration, ingress) {
+    const samples = imageData();
+    const opacity = ease(elapsed / 1.8) * ease((duration - elapsed) / 1.35);
+    if (!samples || opacity <= 0) return;
 
-  function imageSquare(ctx, w, h, t, mode) {
-    if (!landsatImage.complete || !landsatImage.naturalWidth) return;
-    const diameter = Math.min(h * .77, w * .81);
-    const centerX = w / 2;
-    const centerY = h / 2;
-    const src = Math.min(landsatImage.naturalWidth, landsatImage.naturalHeight);
-    const sourceOffset = (landsatImage.naturalWidth - src) / 2;
-    const rowCount = mode === "scan" ? 54 : 46;
-    const step = diameter / rowCount;
-    const sourceStep = src / rowCount;
-    const scan = ease((t - 80) / 10);
-    const assembly = ease((t - 107) / 5.5);
-    const release = ease((t - 92.5) / 2.5);
+    const { width, height } = view;
+    const unit = width / 470;
     ctx.save();
-    ctx.filter = mode === "scan" ? "grayscale(1) brightness(.86) contrast(1.25)" : "grayscale(1) contrast(1.12)";
-    for (let row = 0; row < rowCount; row++) {
-      for (let col = 0; col < rowCount;) {
-        const id = row * rowCount + col;
-        const segment = Math.min(rowCount - col, 1 + Math.floor(noise(id + 900) * 5));
-        const dx = (col + segment / 2) / rowCount * 2 - 1;
-        const dy = (row + .5) / rowCount * 2 - 1;
-        const jitter = noise(id + 2482);
-        const inside = dx * dx + dy * dy < .91 + jitter * .2;
-        const visible = mode === "scan" ? row / rowCount < scan : assembly > noise(id + 805) * .59;
-        if (inside && visible) {
-          const scatter = (1 - assembly) ** 2 * diameter;
-          const shift = mode === "scan"
-            ? (jitter - .5) * step * (1.5 + 10 * Math.exp(-Math.abs(row / rowCount - scan) * 24) + 36 * release)
-            : (jitter - .5) * (step * 2.1 + scatter * .26);
-          const dropout = noise(id + 1832) < (mode === "scan" ? .13 : .034);
-          if (!dropout) {
-            ctx.drawImage(landsatImage, sourceOffset + sourceStep * col, sourceStep * row, sourceStep * segment, sourceStep,
-              centerX - diameter / 2 + col * step + shift, centerY - diameter / 2 + row * step + (mode === "scan" ? release * dy * diameter * .16 : 0), segment * step + .15, step + .15);
-          }
-        }
-        col += segment;
+    const digitFont = `${7 * unit}px ui-monospace, monospace`;
+    const largeDigitFont = `${11 * unit}px ui-monospace, monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#dedee1';
+    ctx.strokeStyle = '#dedee1';
+    ctx.lineWidth = .55 * unit;
+    for (let i = 0; i < 3400; i++) {
+      const seed = i * 8 + 10400;
+      const fraction = noise(seed);
+      const x = fraction * width;
+      const edge = Math.abs(2 * fraction - 1);
+      const margin = view.centerY + height * (mix(-.18, -.02, ingress) + .10 * edge ** 2);
+      const speed = mix(.06, .21, noise(seed + 1));
+      const phase = noise(seed + 2) + elapsed * speed;
+      const y = (phase % 1) * margin;
+      const falloff = ease(y / 35) * ease((margin - y) / 58);
+      const intensity = noise(seed + 3);
+      const bitIndex = (i + Math.floor(phase) * 3400) % (samples.length * 8);
+      const byte = samples[Math.floor(bitIndex / 8)];
+      const bit = (byte >> (7 - bitIndex % 8)) & 1;
+      if (noise(seed + 4) < .03) {
+        ctx.font = noise(seed + 5) < .23 ? largeDigitFont : digitFont;
+        ctx.globalAlpha = opacity * falloff * mix(.32, .84, intensity);
+        ctx.fillText(bit, x, y);
+      } else {
+        const size = unit * mix(.65, 2.65, intensity);
+        ctx.globalAlpha = opacity * falloff * (.065 + .72 * intensity ** 3);
+        if (bit) ctx.fillRect(x, y, size, size);
+        else ctx.strokeRect(x, y, size, size);
       }
     }
     ctx.restore();
-    ctx.save();
-    ctx.globalAlpha *= mode === "scan" ? scan * .58 : assembly * .42;
-    particleArc(ctx, centerX, centerY, diameter * .495, 2200, 4276, turn, Math.max(.67, diameter / 470));
-    ctx.restore();
   }
 
-  function drawDownlink(ctx, w, h, t) {
-    drawDust(ctx, w, h, .72);
-    const unit = Math.min(w, h) / 470;
-    const progress = ease((t - 95) / 12);
+  const mapParticleWidth = 640;
+  const mapParticleCount = 205000;
+  const mapStepDuration = 4.25;
+  const particleSettleTime = .42;
+  const particleArrivalWindow = mapStepDuration - particleSettleTime;
+  const mapWidths = [12000, 7600, 4400, 2450, 1350, 720, 370, 190];
+  const mapImages = (window.barnardOrtho || []).map((src) => {
+    const image = new Image();
+    image.src = src;
+    return image;
+  });
+  const mapLevels = [];
+
+  function binarySound(elapsed) {
     const bytes = imageData();
-    if (!bytes) return;
-    const start = Math.floor((t - 95) * 610);
-    const focusX = w * .5;
-    const focusY = h * .76;
-    for (let i = 0; i < 5700; i++) {
-      const speed = .015 + noise(i * 5 + 1) * .06;
-      const row = (noise(i * 5 + 2) + (t - 95) * speed) % 1;
-      const tunnel = Math.max(.10, 1 - progress * row ** 3 * .94);
-      const x = focusX + (noise(i * 5) - .5) * w * tunnel;
-      const y = row * focusY;
-      const intensity = noise(i * 5 + 3);
-      const mark = unit * (.45 + intensity * 2.2);
-      ctx.fillStyle = intensity > .990 ? accent : `rgba(225,225,236,${intensity ** 2 * (.25 + .50 * row)})`;
-      const byte = bytes[(start + Math.floor(i / 8)) % bytes.length];
-      if ((byte >> (7 - i % 8)) & 1) ctx.fillRect(x, y, mark, mark);
-      else {
-        ctx.strokeStyle = ctx.fillStyle;
-        ctx.strokeRect(x, y, mark, mark);
-      }
-    }
-    particleArc(ctx, focusX, focusY, unit * (20 + Math.sin(t * 3) * 4), 440, 41519, turn, unit);
-    dot(ctx, focusX, focusY, 1.7 * unit, accent);
+    if (!bytes) return 0;
+    const step = Math.floor(elapsed * 13);
+    const bit = (bytes[Math.floor(step / 8) % bytes.length] >> (7 - step % 8)) & 1;
+    return bit ? Math.exp(-5 * (elapsed * 13 % 1)) : 0;
   }
 
-  function drawNetwork(ctx, w, h, t) {
-    const data = imageData();
-    if (!data) return;
-    const progress = ease((t - 114) / 10);
-    const size = Math.min(w, h);
-    const width = size * .90;
-    const centerX = w / 2;
-    const centerY = h / 2;
-    for (let address = 0; address < data.length; address++) {
-      const row = Math.floor(address / columns) / columns;
-      const column = address % columns / columns;
-      const value = data[address] / 255;
-      const packet = Math.floor(row * 12) * 12 + Math.floor(column * 12);
-      const phase = ease((progress - noise(packet + 414) * .62) / .38);
-      const drift = (1 - phase) ** 2;
-      const x = centerX + (column - .5) * width + (noise(packet + 801) - .5) * w * drift;
-      const y = centerY + (row - .5) * width + (noise(packet + 390) - .5) * h * drift;
-      const mark = .32 + value * 1.36;
-      ctx.fillStyle = `rgba(233,234,239,${value ** 1.9 * (.31 + .42 * phase)})`;
-      ctx.fillRect(x, y, mark, mark);
+  function mapSound(t) {
+    const elapsed = Math.max(0, t - mapStart);
+    const index = Math.min(mapWidths.length - 1, Math.floor(elapsed / mapStepDuration));
+    const age = elapsed - index * mapStepDuration;
+    const gathering = ease(age / .35) * (1 - ease((age - 3.45) / .8));
+    const rate = 4.7 + index * .47;
+    const phase = age * rate;
+    const grain = noise(Math.floor(phase) + index * 53);
+    return { index, gathering, tick: gathering * grain * Math.exp(-7 * (phase % 1)) };
+  }
+  function mapLevel(index) {
+    if (mapLevels[index]) return mapLevels[index];
+    const image = mapImages[index];
+    if (!image?.naturalWidth) return null;
+
+    const samples = document.createElement("canvas");
+    samples.width = image.naturalWidth;
+    samples.height = image.naturalHeight;
+    const sampleInk = samples.getContext("2d", { willReadFrequently: true });
+    sampleInk.drawImage(image, 0, 0);
+    const { data } = sampleInk.getImageData(0, 0, samples.width, samples.height);
+    sampleInk.clearRect(0, 0, samples.width, samples.height);
+    const metersToPixels = samples.width / mapWidths[index];
+    sampleInk.setTransform(metersToPixels, 0, 0, -metersToPixels, samples.width / 2, samples.height / 2);
+    for (const polygon of window.barnardWater || []) {
+      sampleInk.beginPath();
+      for (const ring of polygon) {
+        sampleInk.moveTo(...ring[0]);
+        for (let i = 1; i < ring.length; i++) sampleInk.lineTo(...ring[i]);
+        sampleInk.closePath();
+      }
+      sampleInk.fill("evenodd");
     }
+    const water = sampleInk.getImageData(0, 0, samples.width, samples.height).data;
+    const surface = document.createElement("canvas");
+    surface.width = mapParticleWidth;
+    surface.height = 2 * mapParticleWidth;
+    const ink = surface.getContext("2d");
+    const particles = [];
+    const shadow = index < 3 ? .31 : .17;
+    for (let i = 0; i < mapParticleCount; i++) {
+      const seed = i * 7 + 3949;
+      const u = noise(seed);
+      const v = noise(seed + 1);
+      const offset = 4 * (Math.floor(v * samples.height) * samples.width + Math.floor(u * samples.width));
+      const imageLuminance = (data[offset] * .2126 + data[offset + 1] * .7152 + data[offset + 2] * .0722) / 255;
+      const luminance = mix(imageLuminance, .06, water[offset + 3] / 255);
+      const detail = clamp((luminance - shadow) / (1 - shadow)) ** .56;
+      const column = u * 19;
+      const row = v * 38;
+      const patch = Math.floor(column) + Math.floor(row) * 20 + 8137;
+      const blendX = ease(column % 1);
+      const blendY = ease(row % 1);
+      const patchDensity = mix(
+        mix(noise(patch), noise(patch + 1), blendX),
+        mix(noise(patch + 20), noise(patch + 21), blendX),
+        blendY
+      );
+      const grain = noise(seed + 2);
+      if (grain > .10 + detail * mix(.40, 1.15, patchDensity)) continue;
+      particles.push({
+        x: u * surface.width,
+        y: v * surface.height,
+        radius: mix(.42, 1.56, noise(seed + 4) ** 3),
+        opacity: .02 + .92 * detail * mix(.40, 1, noise(seed + 3)),
+        pulseDuration: mix(.14, particleSettleTime, noise(seed + 5)),
+        pulsePeak: mix(.22, .72, noise(seed + 6)),
+        originX: noise(seed + 62183) * surface.width,
+        originY: noise(seed + 62189) * surface.height
+      });
+    }
+    const level = { surface, ink, particles, drawn: 0 };
+    mapLevels[index] = level;
+    return level;
+  }
+
+  function paintMapParticles(level, count) {
+    const { surface, ink, particles } = level;
+    if (count < level.drawn) {
+      ink.clearRect(0, 0, surface.width, surface.height);
+      level.drawn = 0;
+    }
+    ink.fillStyle = "#ededee";
+    for (let i = level.drawn; i < count; i++) {
+      const { x, y, radius, opacity } = particles[i];
+      ink.globalAlpha = opacity;
+      ink.beginPath();
+      ink.arc(x, y, radius, 0, turn);
+      ink.fill();
+    }
+    level.drawn = count;
   }
 
   function drawMap(ctx, w, h, t) {
-    const close = ease((t - 141) / 7);
-    const arrive = ease((t - 124) / 7);
-    const size = Math.min(w, h);
-    const unit = Math.max(.65, size / 550);
-    const turnAngle = -.32;
-    const cos = Math.cos(turnAngle);
-    const sin = Math.sin(turnAngle);
-    drawDust(ctx, w, h, (1 - close) * .47);
+    const elapsed = t - mapStart;
+    const visibility = 1 - ease((t - 148.35) / .65);
+    if (visibility <= 0) return;
+    const index = Math.min(mapImages.length - 1, Math.floor(elapsed / mapStepDuration));
+    const current = mapLevel(index);
+    if (!current) return;
+    const age = elapsed - index * mapStepDuration;
+    const firstLevel = index === 0;
+    const formationAge = Math.max(0, age - (firstLevel ? .45 : 0));
+    const arrivalWindow = particleArrivalWindow - (firstLevel ? .45 : 0);
+    const progress = ease(age / mapStepDuration);
+    const count = current.particles.length;
+    const settled = Math.floor(count * clamp((formationAge - particleSettleTime) / arrivalWindow));
+    const arriving = firstLevel ? count : Math.floor(count * clamp(formationAge / arrivalWindow));
+    const previous = index > 0 && progress < 1 ? mapLevel(index - 1) : null;
+    const targetWidth = mapWidths[index];
+    const previousWidth = firstLevel ? targetWidth * 1.12 : mapWidths[index - 1];
+    const viewWidth = previousWidth * (targetWidth / previousWidth) ** clamp(age / mapStepDuration);
+    const currentScale = targetWidth / viewWidth;
+    const previousScale = previousWidth / viewWidth;
+    const currentX = (1 - currentScale) * w / 2;
+    const currentY = (1 - currentScale) * h / 2;
+
     ctx.save();
-    ctx.globalAlpha *= 1 - close;
-    for (let i = 0; i < 21500; i++) {
-      const x = noise(i * 4) * w;
-      const y = noise(i * 4 + 1) * h;
-      const dx = (x - w / 2) * cos + (y - h / 2) * sin;
-      const dy = (y - h / 2) * cos - (x - w / 2) * sin;
-      const tile = Math.floor(x / (size * .155)) + Math.floor(y / (size * .155)) * 91;
-      if (noise(tile + 1559) > arrive || dx < -size * .26 + Math.sin(dy / size * 9) * size * .023) continue;
-      const gridX = Math.abs(Math.sin(dx / size * 36));
-      const gridY = Math.abs(Math.sin(dy / size * 55));
-      const street = Math.exp(-Math.min(gridX, gridY) * 8);
-      const grain = noise(i * 4 + 2);
-      const mark = unit * (.70 + grain ** 3 * 2.6);
-      const light = (.082 + street * .82) * grain;
-      ctx.fillStyle = grain > .988 && street > .6 ? accent : `rgba(218,220,232,${light})`;
-      ctx.fillRect(x, y, mark, mark);
+    if (previous) {
+      paintMapParticles(previous, previous.particles.length);
+      const previousBounds = [(1 - previousScale) * w / 2, (1 - previousScale) * h / 2,
+        w * previousScale, h * previousScale];
+      const currentBounds = [currentX, currentY, w * currentScale, h * currentScale];
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, w, h);
+      ctx.rect(...currentBounds);
+      ctx.clip("evenodd");
+      ctx.globalAlpha = visibility;
+      ctx.drawImage(previous.surface, ...previousBounds);
+      ctx.restore();
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(...currentBounds);
+      ctx.clip();
+      ctx.globalAlpha = visibility * (1 - progress);
+      ctx.drawImage(previous.surface, ...previousBounds);
+      ctx.restore();
+    }
+    paintMapParticles(current, settled);
+    ctx.globalAlpha = visibility;
+    ctx.save();
+    ctx.translate(currentX, currentY);
+    ctx.scale(currentScale, currentScale);
+    ctx.drawImage(current.surface, 0, 0, w, h);
+    ctx.scale(w / current.surface.width, h / current.surface.height);
+    ctx.fillStyle = "#ededee";
+    for (let i = settled; i < arriving; i++) {
+      const { x, y, radius, opacity, pulseDuration, pulsePeak, originX, originY } = current.particles[i];
+      const arrival = (i + 1) / count * arrivalWindow;
+      const phase = clamp((formationAge - arrival) / pulseDuration);
+      const swell = ease(phase / pulsePeak) * (1 - ease((phase - pulsePeak) / (1 - pulsePeak)));
+      const glow = ease(phase / pulsePeak) + .55 * swell;
+      const motion = firstLevel ? ease((formationAge - arrival * .7) / (arrival * .3 + pulseDuration)) : ease(phase);
+      const startX = firstLevel ? current.surface.width / 2 + (originX - current.surface.width / 2) / currentScale
+        : x + (originX / current.surface.width - .5) * 29;
+      const startY = firstLevel ? current.surface.height / 2 + (originY - current.surface.height / 2) / currentScale
+        : y + (originY / current.surface.height - .5) * 29;
+      const particleOpacity = firstLevel ? mix(.29 * ease(age / .23), Math.min(1, opacity * glow), motion)
+        : Math.min(1, opacity * glow);
+      ctx.globalAlpha = visibility * particleOpacity;
+      ctx.beginPath();
+      ctx.arc(mix(startX, x, motion), mix(startY, y, motion), radius * (1 + .65 * swell), 0, turn);
+      ctx.fill();
     }
     ctx.restore();
 
-    const point = ease((t - 130) / 3);
-    ctx.save();
-    ctx.globalAlpha *= point;
-    dot(ctx, w / 2, h / 2, mix(size * .035, 27, close), "#0a84ff30");
-    dot(ctx, w / 2, h / 2, mix(size * .007, 13, close), "#fff");
-    dot(ctx, w / 2, h / 2, mix(size * .005, 10.5, close), "#0a84ff");
+    ctx.font = '6px ui-monospace, monospace';
+    ctx.fillStyle = '#efeff0';
+    for (let i = 0; i < 46; i++) {
+      const seed = i * 7 + index * 389;
+      const symbol = noise(seed + 2) >= .5 ? 1 : 0;
+      const start = noise(seed + 3) * particleArrivalWindow;
+      const span = mix(.15, particleSettleTime, noise(seed + 4));
+      const phase = (age - start) / span;
+      if (phase <= 0 || phase >= 1) continue;
+      ctx.globalAlpha = visibility * Math.sin(phase * Math.PI) * mix(.12, .47, noise(seed + 5));
+      ctx.fillText(symbol, noise(seed) * w, noise(seed + 1) * h);
+    }
     ctx.restore();
   }
 
-  function draw(ctx, w, h, t) {
-    if (t < 95) imageSquare(ctx, w, h, t, "scan");
-    else if (t < 107) drawDownlink(ctx, w, h, t);
-    else if (t < 114) imageSquare(ctx, w, h, t, "assemble");
-    else if (t < 124) drawNetwork(ctx, w, h, t);
-    else drawMap(ctx, w, h, t);
+  function drawLocationCaption(ctx, w, h, t) {
+    const typingTime = t - captionStart;
+    if (typingTime < 0 || t >= 149) return;
+
+    const headingCount = Math.min(captionTitle.length, 1 + Math.floor(typingTime / titleKeyInterval));
+    const coordinateCount = Math.max(0, Math.min(captionCoordinates.length, Math.floor((typingTime - coordinatesDelay) / coordinateKeyInterval)));
+    const typingCoordinates = typingTime >= coordinatesDelay;
+    const cursor = Math.floor(typingTime / .34) % 2 === 0 ? "▏" : "";
+    ctx.save();
+    ctx.globalAlpha *= 1 - ease((t - 148.35) / .65);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#f4f4f4";
+    ctx.strokeStyle = "rgba(0,0,0,.85)";
+    ctx.lineWidth = 3;
+    ctx.lineJoin = "round";
+    ctx.font = "18px ui-monospace, monospace";
+    const title = captionTitle.slice(0, headingCount) + (typingCoordinates ? "" : cursor);
+    ctx.strokeText(title, w / 2, h / 2 + 52);
+    ctx.fillText(title, w / 2, h / 2 + 52);
+    if (typingCoordinates) {
+      ctx.font = "11px ui-monospace, monospace";
+      const location = captionCoordinates.slice(0, coordinateCount) + (coordinateCount < captionCoordinates.length ? cursor : "");
+      ctx.strokeText(location, w / 2, h / 2 + 73);
+      ctx.fillText(location, w / 2, h / 2 + 73);
+    }
+    ctx.restore();
   }
 
-  return { draw, ease, imageReading };
+  return { drawMap, drawLocationCaption, drawBinaryRain, drawFragmentGlobe, ease, imageReading,
+    binarySound, mapSound, scanStart, mapStart, captionStart, typingTimes };
 })();

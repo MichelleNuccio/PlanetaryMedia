@@ -22,7 +22,7 @@ from sgp4.omm import initialize
 
 
 ROOT = Path(__file__).resolve().parent
-DEFAULT_DATA = ROOT / "data" / "gnss_satellites.csv"
+DEFAULT_DATA = ROOT.parents[1] / "data" / "gnss_satellites.csv"
 EARTH_EQUATORIAL_RADIUS_KM = 6378.137
 EARTH_POLAR_RADIUS_KM = 6356.752314245
 EARTH_MEAN_RADIUS_KM = 6371.0088

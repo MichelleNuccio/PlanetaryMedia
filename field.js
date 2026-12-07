@@ -54,6 +54,20 @@ window.signalField = (() => {
     };
   }
 
+  const landBits = atob(window.naturalEarthLandBits || "");
+
+  function isContinental(x, y, z) {
+    const n = -y * receiverZ + z * receiverY;
+    const u = y * receiverY + z * receiverZ;
+    const ecfX = x * east[0] + n * north[0] + u * up[0];
+    const ecfY = x * east[1] + n * north[1] + u * up[1];
+    const ecfZ = n * north[2] + u * up[2];
+    const column = Math.min(719, Math.floor((Math.atan2(ecfY, ecfX) / tau + .5) * 720));
+    const row = Math.min(359, Math.floor((Math.asin(Math.max(-1, Math.min(1, ecfZ))) / Math.PI + .5) * 360));
+    const bit = row * 720 + column;
+    return (landBits.charCodeAt(bit >> 3) & (1 << (bit & 7))) !== 0;
+  }
+
   const groups = Array.from({ length: 8 }, () => []);
   const globalCount = 68000;
   const localCount = 56000;
@@ -76,20 +90,21 @@ window.signalField = (() => {
     const envelope = smooth(height / .026) * (1 - .97 * smooth((height - .030) / .30));
     const texture = .67 + .33 * Math.sin(x * 17 - y * 11 + height * 65 + Math.sin(z * 14));
     const band = Math.min(7, Math.floor((.15 + .58 * envelope + .26 * texture) * (4.6 + 3.5 * ink)));
-    groups[band].push([x * radius, y * radius, z * radius, ink, height, local, random(seed + 4)]);
+    const land = !local && isContinental(x, y, z);
+    groups[band].push([x * radius, y * radius, z * radius, ink, height, local, random(seed + 4), land]);
   }
 
-  function camera(w, h, radius, ingress) {
+  function camera(w, h, radius, ingress, verticalOffset = 0, zoom = 1, rotation = null) {
     const depth = mix(4.55, 1.10, ingress);
     const eyeY = -.86 * ingress;
-    const focal = mix(radius * Math.sqrt(4.55 ** 2 - 1), w * .47, ingress ** 1.65);
-    const centerY = h * mix(.5, .51, ingress);
+    const focal = zoom * mix(radius * Math.sqrt(4.55 ** 2 - 1), w * .47, ingress ** 1.65);
+    const centerY = h * (mix(.5, .51, ingress) + verticalOffset);
     const wide = ingress * .34;
     const eyeSquared = depth * depth + eyeY * eyeY;
     const settling = smooth(ingress / .85);
     // Start with a north-up view of the Americas, then align with the local view.
     const latitude = mix(0, site.latitude + Math.asin(receiverY), settling);
-    const longitude = mix(-104 * Math.PI / 180, site.longitude, settling);
+    const longitude = rotation === null ? mix(-104 * Math.PI / 180, site.longitude, settling) : site.longitude + rotation;
     const sLat = Math.sin(latitude);
     const cLat = Math.cos(latitude);
     const sLon = Math.sin(longitude);
@@ -142,29 +157,42 @@ window.signalField = (() => {
     return chord / surfaceSpeed + (outerAltitude - altitude) * radialDelay;
   }
 
-  function drawVolume(ctx, view, t, alpha, ingress, active, config) {
+  function drawVolume(ctx, view, t, alpha, ingress, active, config, continents = 0, atmosphereOpacity = 1) {
     const entry = smooth((ingress - .08) / .92);
     const orbitAngle = (t - 7) * tau / 18;
     const cos = Math.cos(orbitAngle);
     const sin = Math.sin(orbitAngle);
     const { width, height, centerY, depth, eyeY, focal, wide, right, down, front } = view;
-    const disturbance = .021 + config.ionosphere * .00055;
+    const disturbance = (.021 + config.ionosphere * .00055) * (1 - continents * .86);
+    const landInk = continents > 0 ? new Path2D() : null;
     const bright = active.length ? [new Path2D(), new Path2D(), new Path2D()] : [];
     ctx.save();
     ctx.globalAlpha *= alpha;
     for (let band = 0; band < groups.length; band++) {
-      ctx.fillStyle = `rgba(238,238,240,${.09 + band * .075 + entry * .08})`;
+      ctx.fillStyle = `rgba(238,238,240,${atmosphereOpacity * (.09 + band * .075 + entry * .08)})`;
       for (const point of groups[band]) {
-        let [x, y, z, grain, altitude, local, rank] = point;
+        let [x, y, z, grain, altitude, local, rank, land] = point;
+        let surfacePoint = false;
         if (local && rank > entry * .96) continue;
         if (!local) {
-          // The thin shell drifts past the viewer, with less foreground grain toward the centre.
           const rotatedX = x * cos + z * sin;
-          z = z * cos - x * sin;
-          x = rotatedX;
-          const facing = Math.abs(front[0] * x + front[1] * y + front[2] * z) / (1 + altitude);
-          const visibility = mix(.24 + .76 * (1 - facing), .97, entry);
-          if (rank > visibility) continue;
+          const rotatedZ = z * cos - x * sin;
+          if (land && continents > 0) {
+            // The original grain settles independently onto its geographic surface site.
+            const settle = smooth((continents - rank * .34) / .66);
+            const scale = (1.012 + grain * .022) / (1 + altitude);
+            x = mix(rotatedX, x * scale, settle);
+            y = mix(y, y * scale, settle);
+            z = mix(rotatedZ, z * scale, settle);
+            surfacePoint = settle > rank * .54;
+          } else {
+            x = rotatedX;
+            z = rotatedZ;
+          }
+          const facing = (front[0] * x + front[1] * y + front[2] * z) / (1 + altitude);
+          if (surfacePoint && view.occulted(x, y, z)) continue;
+          const visibility = mix(.24 + .76 * (1 - Math.abs(facing)), .97, entry);
+          if (!surfacePoint && rank > visibility * (1 - continents * .82)) continue;
         }
 
         let ripple = 0;
@@ -205,28 +233,41 @@ window.signalField = (() => {
         const py = centerY + vertical * scale;
         if (px < -2 || py < -2 || px > width || py > height) continue;
         const size = Math.min(1.35, (.29 + grain ** 4 * .64) * (.56 + Math.sqrt(scale / 125) * .48));
-        ctx.fillRect(px, py, size, size);
+        if (surfacePoint) {
+          landInk.rect(px, py, size * 1.51, size * 1.51);
+        } else {
+          ctx.fillRect(px, py, size, size);
+        }
         if (ripple > .095 && grain > .22) {
           const weight = Math.min(2, Math.floor(ripple * 5));
           bright[weight].rect(px, py, size * 1.52, size * 1.52);
         }
       }
     }
+    if (landInk) {
+      ctx.fillStyle = `rgba(230,230,234,${.38 + continents * .51})`;
+      ctx.fill(landInk);
+    }
     bright.forEach((path, band) => {
-      ctx.fillStyle = `rgba(248,248,250,${.28 + band * .25})`;
+      ctx.fillStyle = `rgba(248,248,250,${atmosphereOpacity * (.28 + band * .25)})`;
       ctx.fill(path);
     });
 
-    const locationVisibility = smooth((t - 9.1) / 1.5);
+    drawReceiver(ctx, view, smooth((t - 9.1) / 1.5), mix(1.3, 1.75, entry));
+    ctx.restore();
+  }
+
+  function drawReceiver(ctx, view, opacity, radius) {
     const position = view.project(...receiver);
-    if (position && locationVisibility > 0) {
-      ctx.globalAlpha *= locationVisibility;
+    if (position && opacity > 0 && !view.occulted(...receiver)) {
+      ctx.save();
+      ctx.globalAlpha *= opacity;
       ctx.fillStyle = "#69b7ff";
       ctx.beginPath();
-      ctx.arc(position[0], position[1], mix(1.3, 1.75, entry), 0, tau);
+      ctx.arc(position[0], position[1], radius, 0, tau);
       ctx.fill();
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   let audio;
@@ -255,7 +296,30 @@ window.signalField = (() => {
         oscillator.start();
         return { oscillator, level, filter, pan };
       });
-      audio = { context, master, monitor, voices, beepBuffers: new Map(), beeps: new Set(), permissionTone: null };
+      const score = ["sine", "triangle", "sine"].map((type) => {
+        const oscillator = context.createOscillator();
+        const level = context.createGain();
+        const pan = context.createStereoPanner();
+        oscillator.type = type;
+        level.gain.value = 0;
+        oscillator.connect(level).connect(pan).connect(master);
+        oscillator.start();
+        return { oscillator, level, pan };
+      });
+      const wind = context.createBufferSource();
+      wind.buffer = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
+      const windSamples = wind.buffer.getChannelData(0);
+      for (let i = 0; i < windSamples.length; i++) windSamples[i] = random(i + 41237) * 2 - 1;
+      wind.loop = true;
+      const windFilter = context.createBiquadFilter();
+      windFilter.type = "bandpass";
+      windFilter.Q.value = .7;
+      const windLevel = context.createGain();
+      windLevel.gain.value = 0;
+      wind.connect(windFilter).connect(windLevel).connect(master);
+      wind.start();
+      audio = { context, master, monitor, voices, score, windFilter, windLevel,
+        keyClicks: [], beepBuffers: new Map(), beeps: new Set(), permissionTone: null };
       const bytes = Uint8Array.from(atob(window.permissionNotificationAudio), (character) => character.charCodeAt(0));
       audio.notificationReady = context.decodeAudioData(bytes.buffer).then((buffer) => {
         audio.permissionTone = buffer;
@@ -300,10 +364,20 @@ window.signalField = (() => {
     return muted;
   }
 
-  function sonify(waves, t, active, imageReading) {
+  function sonify(waves, t, active, imageReading, scoreReading) {
     if (!audio) return;
     if (!active) stopBeeps();
     const now = audio.context.currentTime;
+    const score = active && audioActive() ? scoreReading : null;
+    audio.score.forEach(({ oscillator, level, pan }, index) => {
+      const [frequency, gain] = score?.[["bass", "glass", "tick"][index]] || [100, 0];
+      oscillator.frequency.setTargetAtTime(frequency, now, index === 2 ? .012 : .08);
+      pan.pan.setTargetAtTime(index === 1 ? (score?.pan ?? 0) : 0, now, .06);
+      level.gain.setTargetAtTime(gain, now, index === 2 ? .009 : .06);
+    });
+    const [windFrequency, windGain] = score?.noise || [370, 0];
+    audio.windFilter.frequency.setTargetAtTime(windFrequency, now, .05);
+    audio.windLevel.gain.setTargetAtTime(windGain, now, .025);
     audio.voices.forEach((voice, index) => {
       const reading = waves.find((wave) => wave.voice === index);
       const receiverDistance = reading ? Math.hypot(...reading.origin.map((value, axis) => value - receiver[axis])) : 0;
@@ -316,8 +390,7 @@ window.signalField = (() => {
         voice.filter.frequency.setTargetAtTime(240 + 880 * elevation, now, .11);
         voice.pan.pan.setTargetAtTime(.75 * Math.sin(reading.azimuth), now, .11);
       } else if (active && audioActive() && imageReading && index === 0) {
-        const imageEnvelope = smooth((t - 80) / 2) * (1 - smooth((t - 137) / 8));
-        voice.level.gain.setTargetAtTime(.093 * imageEnvelope * imageReading.density, now, .07);
+        voice.level.gain.setTargetAtTime(.093 * imageReading.envelope * imageReading.density, now, .07);
         voice.oscillator.frequency.setTargetAtTime(85 + imageReading.luma * 2.2, now, .12);
         voice.filter.frequency.setTargetAtTime(190 + imageReading.luma * 3.4, now, .11);
         voice.pan.pan.setTargetAtTime(imageReading.pan, now, .11);
@@ -395,5 +468,27 @@ window.signalField = (() => {
     return playInterfaceSound(audio?.permissionTone, offset, .70, 0);
   }
 
-  return { voiceCount, camera, drawVolume, worldPosition, signal, makeWave, toggleMute, sonify, appearanceBeep, permissionNotification, startRecordingAudio, stopRecordingAudio };
+  function typingClick(index, offset) {
+    if (!audioActive() || !audio || audio.context.state !== "running") return false;
+    const { context, keyClicks } = audio;
+    const variant = index % 5;
+    if (!keyClicks[variant]) {
+      const rate = context.sampleRate;
+      const buffer = context.createBuffer(1, Math.ceil(rate * .024), rate);
+      const samples = buffer.getChannelData(0);
+      let filteredNoise = 0;
+      for (let i = 0; i < samples.length; i++) {
+        const age = i / rate;
+        const noise = random(i + 257 * variant) * 2 - 1;
+        filteredNoise += .23 * (noise - filteredNoise);
+        const tap = Math.sin(tau * (1080 + 34 * variant) * age) * .65
+          + Math.sin(tau * 2150 * age) * .15 + filteredNoise * .48;
+        samples[i] = tap * smooth(age / .0009) * Math.exp(-age / .0043) * (1 - smooth((age - .016) / .008));
+      }
+      keyClicks[variant] = buffer;
+    }
+    return playInterfaceSound(keyClicks[variant], offset, .63, (variant - 2) * .035);
+  }
+
+  return { voiceCount, camera, drawVolume, drawReceiver, worldPosition, signal, makeWave, toggleMute, sonify, appearanceBeep, permissionNotification, typingClick, startRecordingAudio, stopRecordingAudio };
 })();
