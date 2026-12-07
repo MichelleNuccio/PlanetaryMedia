@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Looking Up · Studi per l’Atto I</title>
+  <link rel="stylesheet" href="act-i.css">
+  <script src="vendor/three.min.js"></script>
+  <script src="vendor/satellite.min.js"></script>
+  <script src="data/gnss_satellites.js"></script>
+  <script src="act-i-signal.js"></script>
+</head>
+<body>
+  <main>
+    <section id="frame" aria-label="Anteprima verticale 1:2"></section>
+    <p id="error" role="alert" hidden></p>
+    <aside aria-label="Controlli del prototipo">
+      <div class="dev-row">
+        <button id="play" type="button">Riproduci</button>
+        <label class="scrub">Tempo <input id="timeline" type="range" min="17" max="40" step="0.03333333333333333" value="25" aria-label="Tempo del prototipo"></label>
+        <output id="time" for="timeline">00:25.00</output>
+      </div>
+      <div class="dev-row">
+        <button id="audio" type="button" aria-pressed="false">Attiva audio</button>
+        <button type="button" data-time="25">Sfera</button>
+        <button type="button" data-time="33">Ingresso</button>
+        <button type="button" data-time="40">Sezione</button>
+      </div>
+      <small>Sonificazione da elementi orbitali GPS locali</small>
+      <p id="audio-status" role="status" hidden></p>
+    </aside>
+  </main>
+  <script type="module">
+    const THREE = window.THREE;
+    const signal = window.actISignal;
+    const audio = signal.createAudio();
+    const audioButton = document.querySelector("#audio");
+    let audioEnabled = false;
+    let signalEvent = null;
+    const frame = document.querySelector("#frame");
+    const slider = document.querySelector("#timeline");
+    const time = document.querySelector("#time");
+    const play = document.querySelector("#play");
+    const configuration = {
+      start: 17, end: 40, fps: 30,
+      count: 580000, localCount: 250000,
+      density: 1, pointSize: 1, opacity: .78,
+      width: 2000, height: 4000
+    };
+    let renderer;
+
+    const mix = (a, b, t) => a + (b - a) * t;
+    const ease = (a, b, t) => {
+      const u = THREE.MathUtils.clamp((t - a) / (b - a), 0, 1);
+      return u * u * (3 - 2 * u);
+    };
+
+    function noise(index) {
+      let x = Math.imul(index ^ 2166136261, 0x85ebca6b);
+      x = Math.imul(x ^ x >>> 15, 0xc2b2ae35);
+      return ((x ^ x >>> 13) >>> 0) / 4294967296;
+    }
+
+    function makeAtmosphere() {
+      const geometry = new THREE.BufferGeometry();
+      const count = configuration.count + configuration.localCount;
+      const positions = new Float32Array(count * 3);
+      const descriptors = new Float32Array(count * 3);
+      const center = new THREE.Vector3(0, 1.07, .40).normalize();
+      const tangent = new THREE.Vector3(1, 0, 0);
+      const bitangent = new THREE.Vector3().crossVectors(tangent, center);
+      for (let i = 0; i < count; i++) {
+        const seed = i * 5;
+        const local = i >= configuration.count;
+        const azimuth = noise(seed) * 2 * Math.PI;
+        const axial = local ? 1 - .23 * noise(seed + 1) : 2 * noise(seed + 1) - 1;
+        const spread = Math.sqrt(1 - axial * axial);
+        const a = Math.cos(azimuth) * spread;
+        const b = Math.sin(azimuth) * spread;
+        const distribution = noise(seed + 2);
+        const altitude = .38 * distribution ** 1.48;
+        const radius = 1 + altitude;
+        const j = i * 3;
+        positions[j] = radius * a;
+        positions[j + 1] = radius * (local ? axial * center.y + b * bitangent.y : axial);
+        positions[j + 2] = radius * (local ? axial * center.z + b * bitangent.z : b);
+        descriptors[j] = altitude;
+        descriptors[j + 1] = noise(seed + 3);
+        descriptors[j + 2] = local ? 1 : 0;
+      }
+      geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute("aSample", new THREE.BufferAttribute(descriptors, 3));
+      return geometry;
+    }
+
+    const vertexShader = `
+      uniform float uTime, uEntry, uUnfold, uSize, uDensity, uPixels;
+      uniform vec3 uReceiver, uDirection;
+      uniform float uStrength, uProgress, uDelay, uDoppler;
+      attribute vec3 aSample;
+      varying float vOpacity;
+      void main() {
+        float height = aSample.x;
+        float grain = aSample.y;
+        float localPatch = aSample.z;
+        vec3 normal = normalize(position);
+        float driftTime = (uTime - 17.0) * 0.022;
+        float curl = sin(dot(normal, vec3(15.0, -19.0, 13.0)) + height * 44.0 + driftTime);
+        float folds = sin(dot(normal, vec3(24.0, 11.0, -17.0)) - height * 61.0 - driftTime * .43 + curl * 1.4);
+        float filament = pow(.5 + .5 * folds, 5.0);
+        float strata = exp(-height * 4.1) * (.76 + .24 * sin(height * 43.0 + curl * 1.2));
+        float envelope = smoothstep(0.0, .065, height);
+        float loft = .36 + .64 * smoothstep(.06, .28, height);
+        float axial = driftTime * (1.0 - smoothstep(24.0, 33.0, uTime) * .85);
+        vec3 p = position;
+        p.xz = mat2(cos(axial), -sin(axial), sin(axial), cos(axial)) * p.xz;
+        p += normal * (.004 + height * .027) * curl * loft;
+        float pulseLight = 0.0;
+        if (uStrength > 0.001) {
+          vec3 offset = p - uReceiver;
+          float along = dot(offset, uDirection);
+          vec3 perpendicular = offset - along * uDirection;
+          float front = mix(.54, .025, uProgress);
+          float spread = mix(.105, .22, uProgress) + uDelay * .43;
+          float region = exp(-dot(perpendicular, perpendicular) / (spread * spread));
+          float normalizedDistance = (along - front) / (.13 + .15 * uProgress);
+          float envelope = exp(-normalizedDistance * normalizedDistance);
+          float ripple = sin(45.0 * along - uProgress * 15.0 + uDoppler * .0011 + curl * 1.4);
+          float field = uStrength * region * envelope * smoothstep(-.09, .045, along);
+          p += (perpendicular * ripple + normal * (.45 + curl * .38)) * field * .027;
+          pulseLight = field * (.46 + .54 * ripple);
+        }
+        p *= mix(.045, 1.0, uUnfold);
+        vec4 eye = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * eye;
+        float depth = max(.055, -eye.z);
+        float depthSize = mix(.91, clamp(1.18 / sqrt(depth), .7, 3.15), uEntry);
+        gl_PointSize = clamp(uPixels * uSize * (.62 + .89 * pow(grain, 3.3)) * depthSize, .65, 11.0);
+        float packing = mix(.83, 2.48, uEntry);
+        float outer = 1.0 - smoothstep(.24, .38, height) * .93;
+        float localWeight = mix(1.0, smoothstep(.18, .85, uEntry) * .74, localPatch);
+        float internal = mix(.45 + .55 * smoothstep(-.45, .7, normal.z), 1.0, uEntry);
+        float fog = mix(1.0, .4 + .6 * exp(-depth * .28), uEntry);
+        float textureBias = mix(.78, .36 + .64 * pow(.5 + .5 * curl, 2.0), uEntry);
+        vOpacity = max(0.0, packing * uDensity * localWeight * envelope * outer * fog * internal
+          * (.073 + .40 * strata + .34 * filament) * textureBias * (.26 + .74 * grain) * uUnfold + pulseLight * (.45 + .29 * grain));
+      }
+    `;
+
+    const fragmentShader = `
+      uniform float uOpacity;
+      varying float vOpacity;
+      void main() {
+        float r = length(gl_PointCoord - vec2(.5));
+        float footprint = 1.0 - smoothstep(.12, .49, r);
+        gl_FragColor = vec4(vec3(.92, .92, .94), min(.9, vOpacity * footprint * uOpacity));
+      }
+    `;
+
+    const scene = new THREE.Scene();
+    const eye = new THREE.PerspectiveCamera(49, .5, .018, 40);
+    const entryPath = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(0, 0, 12.45),
+      new THREE.Vector3(.09, .68, 3.1),
+      new THREE.Vector3(.03, 1.073, .405)
+    );
+    const target = new THREE.Vector3();
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 25 }, uEntry: { value: 0 }, uUnfold: { value: 1 },
+        uPixels: { value: 1 }, uOpacity: { value: configuration.opacity },
+        uSize: { value: configuration.pointSize }, uDensity: { value: configuration.density },
+        uReceiver: { value: signal.receiver }, uDirection: { value: new THREE.Vector3(0, 1, 0) },
+        uStrength: { value: 0 }, uProgress: { value: 0 }, uDelay: { value: 0 }, uDoppler: { value: 0 }
+      },
+      vertexShader, fragmentShader,
+      transparent: true, depthWrite: false
+    });
+    const atmosphere = new THREE.Points(makeAtmosphere(), material);
+    atmosphere.frustumCulled = false;
+    scene.add(atmosphere);
+    const updateOrbits = signal.createOrbits(scene);
+
+    function makeMarker() {
+      const source = document.createElement("canvas");
+      source.width = source.height = 96;
+      const pen = source.getContext("2d");
+      const disk = (radius, color) => {
+        pen.beginPath();
+        pen.arc(48, 48, radius, 0, Math.PI * 2);
+        pen.fillStyle = color;
+        pen.fill();
+      };
+      disk(43, "#4285f42b");
+      disk(21, "#fff");
+      disk(17.5, "#4285f4");
+      return new THREE.Sprite(new THREE.SpriteMaterial({
+        map: new THREE.CanvasTexture(source), depthTest: false, depthWrite: false, transparent: true
+      }));
+    }
+
+    const marker = makeMarker();
+    marker.renderOrder = 1;
+    scene.add(marker);
+
+    function renderAtTime(seconds) {
+      const t = THREE.MathUtils.clamp(seconds, configuration.start, configuration.end);
+      const entry = ease(33, 40, t);
+      const unfold = ease(17, 25, t);
+      entryPath.getPoint(entry, eye.position);
+      target.set(.025 * entry, 1.018 * entry, -.87 * entry);
+      eye.up.set(-.12 * entry, 1, 0).normalize();
+      eye.fov = mix(49, 72, entry ** .8);
+      eye.updateProjectionMatrix();
+      eye.lookAt(target);
+      material.uniforms.uTime.value = t;
+      material.uniforms.uEntry.value = entry;
+      material.uniforms.uUnfold.value = unfold;
+      marker.position.copy(signal.receiver).multiplyScalar(unfold);
+      signalEvent = signal.passage(updateOrbits(t, material.uniforms.uPixels.value), t);
+      material.uniforms.uStrength.value = signalEvent?.strength ?? 0;
+      if (signalEvent) {
+        material.uniforms.uDirection.value.copy(signalEvent.direction);
+        material.uniforms.uProgress.value = signalEvent.propagation;
+        material.uniforms.uDelay.value = signalEvent.delay;
+        material.uniforms.uDoppler.value = signalEvent.doppler;
+      }
+      marker.scale.setScalar(mix(.92, .18, unfold));
+      marker.material.opacity = 1 - ease(33, 36, t);
+      renderer.render(scene, eye);
+    }
+
+    function resize(width) {
+      renderer.setSize(width, width * 2, false);
+      material.uniforms.uPixels.value = width / 450;
+    }
+
+    let elapsed = 25;
+    let start = null;
+
+    function seek(seconds) {
+      elapsed = seconds;
+      slider.value = String(seconds);
+      time.value = `00:${seconds.toFixed(2).padStart(5, "0")}`;
+      renderAtTime(seconds);
+    }
+
+    function pause() {
+      start = null;
+      audio.silence();
+      play.textContent = "Riproduci";
+    }
+
+    function animate(now) {
+      if (start !== null) {
+        const seconds = Math.min(configuration.end, Math.floor((now - start) * configuration.fps / 1000) / configuration.fps);
+        if (seconds !== elapsed) {
+          seek(seconds);
+          if (audioEnabled) audio.update(signalEvent, seconds);
+        }
+        if (seconds >= configuration.end) pause();
+      }
+      requestAnimationFrame(animate);
+    }
+
+    try {
+      renderer = new THREE.WebGLRenderer({ alpha: false, preserveDrawingBuffer: true, antialias: false });
+      renderer.setClearColor(0x000000, 1);
+      frame.append(renderer.domElement);
+      function resizePreview() {
+        resize(Math.max(400, Math.min(600, Math.round(frame.clientWidth * devicePixelRatio))));
+        renderAtTime(elapsed);
+      }
+      new ResizeObserver(resizePreview).observe(frame);
+      resizePreview();
+      seek(elapsed);
+
+      audioButton.addEventListener("click", async () => {
+        if (audioEnabled) {
+          audioEnabled = false;
+          audio.silence();
+        } else {
+          try {
+            await audio.enable();
+            audioEnabled = true;
+          } catch (error) {
+            const status = document.querySelector("#audio-status");
+            status.hidden = false;
+            status.textContent = error.message;
+          }
+        }
+        audioButton.setAttribute("aria-pressed", String(audioEnabled));
+        audioButton.textContent = audioEnabled ? "Disattiva audio" : "Attiva audio";
+      });
+
+      play.addEventListener("click", () => {
+        if (start !== null) {
+          pause();
+          return;
+        }
+        if (elapsed >= configuration.end) seek(33);
+        start = performance.now() - elapsed * 1000;
+        play.textContent = "Pausa";
+      });
+      slider.addEventListener("input", () => {
+        pause();
+        seek(Number(slider.value));
+      });
+      document.querySelectorAll("[data-time]").forEach((button) => button.addEventListener("click", () => {
+        pause();
+        seek(Number(button.dataset.time));
+      }));
+      window.atmosphericStudy = {
+        renderAtTime(seconds) { pause(); seek(seconds); },
+        async captureStudy(seconds = elapsed) {
+          pause();
+          resize(configuration.width);
+          try {
+            renderAtTime(seconds);
+            return renderer.domElement.toDataURL("image/png");
+          } finally {
+            resizePreview();
+          }
+        }
+      };
+      requestAnimationFrame(animate);
+    } catch (error) {
+      const description = document.querySelector("#error");
+      description.hidden = false;
+      description.textContent = "Il prototipo richiede WebGL. Aprilo in un browser con accelerazione grafica attiva.";
+      console.error(error);
+    }
+  </script>
+</body>
+</html>

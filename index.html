@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090c14">
+  <title>Looking up. Searching for a signal</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="page">
+    <header>
+      <div>
+        <div class="eyebrow">Performance digitale · esperimento 01</div>
+        <h1>Looking up.<br>Searching for a signal</h1>
+      </div>
+      <p class="header-note">Un dispositivo cerca un punto sulla Terra ascoltando ciò che arriva dallo spazio.</p>
+    </header>
+
+    <section class="workspace" aria-label="Performance interattiva">
+      <div class="stage">
+        <div class="stage-topline">
+          <span><i class="live-dot"></i><span id="scene-status">In attesa del segnale</span></span>
+          <span id="scene-time">00:00</span>
+        </div>
+        <canvas id="signal-canvas" aria-label="Visualizzazione artistica del segnale satellitare attraverso l'atmosfera"></canvas>
+        <div class="timeline">
+          <button id="preview-toggle" class="preview-toggle is-paused" type="button" aria-label="Riproduci">
+            <svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zm6 0h4v14h-4z"/></svg>
+            <svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z"/></svg>
+          </button>
+          <button id="sound-toggle" type="button" class="preview-toggle is-muted" aria-label="Attiva audio" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="sound-wave" d="M16 8c3 2 3 6 0 8M18 5c5 4 5 10 0 14" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+          </button>
+          <input id="timeline-slider" type="range" min="0" max="150" step="0.1" value="0" aria-label="Scorri la sequenza" aria-valuetext="00:00 di 02:30">
+          <span id="timeline-time" class="timeline-time" aria-hidden="true">00:00 / 02:30</span>
+        </div>
+        <canvas id="recording-canvas" class="recording-canvas" width="2000" height="4000" aria-hidden="true"></canvas>
+        <div class="stage-footer">
+          <span>ORBITE MAPPATE <strong>GNSS · EARTH RESOURCES</strong></span>
+          <span>RICEVITORE <strong>DISPOSITIVO MOBILE</strong></span>
+        </div>
+      </div>
+
+      <aside class="controls" aria-labelledby="controls-title">
+        <div class="section-label">Parametri della performance</div>
+        <h2 id="controls-title">Configura il segnale</h2>
+
+        <div class="control-group">
+          <label class="control-title" for="constellation">Costellazione del globo <span class="unit">SISTEMA</span></label>
+          <select id="constellation">
+            <option value="GPS">GPS · Stati Uniti</option>
+            <option value="Galileo">Galileo · Europa</option>
+            <option value="GLONASS">GLONASS · Russia</option>
+            <option value="BeiDou">BeiDou · Cina</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label class="control-title" for="ionosphere">Disturbo ionosferico <output id="ionosphere-value">38%</output></label>
+          <input id="ionosphere" type="range" min="0" max="100" value="38">
+          <div class="range-ends"><span>QUIETE</span><span>INSTABILE</span></div>
+        </div>
+
+        <div class="control-group">
+          <label class="control-title" for="troposphere">Ritardo atmosferico <output id="troposphere-value">24%</output></label>
+          <input id="troposphere" type="range" min="0" max="100" value="24">
+          <div class="range-ends"><span>CHIARO</span><span>DENSO</span></div>
+        </div>
+
+        <div class="control-group">
+          <label class="control-title" for="noise">Rumore del ricevitore <output id="noise-value">16%</output></label>
+          <input id="noise" type="range" min="0" max="100" value="16">
+          <div class="range-ends"><span>STABILE</span><span>FRAMMENTATO</span></div>
+        </div>
+
+        <div class="control-group">
+          <label class="control-title" for="duration">Durata <output id="duration-value">150 s</output></label>
+          <input id="duration" type="range" min="150" max="150" step="1" value="150">
+        </div>
+
+        <div class="actions">
+          <button class="primary" id="play-button" type="button">Avvia la performance</button>
+          <button id="record-button" type="button">Registra video</button>
+          <button id="share-button" type="button">Copia link</button>
+          <button id="reset-button" type="button">Riavvia</button>
+        </div>
+        <p class="message" id="message" role="status" aria-live="polite">La visualizzazione è una simulazione artistica, non una telemetria satellitare in tempo reale.</p>
+      </aside>
+    </section>
+
+    <section class="sequence" aria-label="Fasi del segnale">
+      <article><span class="step-number">01</span><div><h3>Emissione</h3><p>Un satellite trasmette un segnale con il proprio tempo.</p></div></article>
+      <article><span class="step-number">02</span><div><h3>Attraversamento</h3><p>Ionosfera e atmosfera neutra ritardano il segnale.</p></div></article>
+      <article><span class="step-number">03</span><div><h3>Ascolto</h3><p>Il ricevitore confronta il tempo di arrivo dei segnali.</p></div></article>
+      <article><span class="step-number">04</span><div><h3>Localizzazione</h3><p>Il ricevitore stima posizione e correzione dell’orologio.</p></div></article>
+    </section>
+
+    <p class="disclaimer">
+      <span>Opera in progress · Looking up. Searching for a signal</span>
+      <span>Il video viene generato nel browser in formato WebM a 2000 × 4000 px. Nessun dato di posizione viene inviato o salvato.</span>
+    </p>
+  </main>
+
+  <script src="vendor/satellite.min.js" defer></script>
+  <script src="data/gnss_satellites.js" defer></script>
+  <script src="data/earth_observation_satellites.js" defer></script>
+  <script src="data/landsat-8-new-york.js" defer></script>
+  <script src="data/permission-notification.js" defer></script>
+  <script src="field.js?v=mix-webm" defer></script>
+  <script src="sequence.js" defer></script>
+  <script src="script.js?v=mix-webm" defer></script>
+</body>
+</html>

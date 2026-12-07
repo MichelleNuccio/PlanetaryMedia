@@ -1,0 +1,5 @@
+cartopy>=0.26
+matplotlib>=3.8
+numpy>=1.26
+sgp4>=2.27
+shapely>=2.0
