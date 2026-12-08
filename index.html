@@ -9,6 +9,7 @@
 </head>
 <body>
   <main class="page">
+    <!-- Project context kept outside the focused preview. -->
     <header>
       <div>
         <div class="eyebrow">Performance digitale · esperimento 01</div>
@@ -18,6 +19,7 @@
     </header>
 
     <section class="workspace" aria-label="Performance interattiva">
+      <!-- The live canvas and timeline are visible in the vertical frame. -->
       <div class="stage">
         <div class="stage-topline">
           <span><i class="live-dot"></i><span id="scene-status">In attesa del segnale</span></span>
@@ -35,6 +37,7 @@
           <input id="timeline-slider" type="range" min="0" max="150" step="0.1" value="0" aria-label="Scorri la sequenza" aria-valuetext="00:00 di 02:30">
           <span id="timeline-time" class="timeline-time" aria-hidden="true">00:00 / 02:30</span>
         </div>
+        <!-- Export uses a dedicated canvas without the timeline overlay. -->
         <canvas id="recording-canvas" class="recording-canvas" width="2000" height="4000" aria-hidden="true"></canvas>
         <div class="stage-footer">
           <span>ORBITE MAPPATE <strong>GNSS · EARTH RESOURCES</strong></span>
@@ -42,6 +45,7 @@
         </div>
       </div>
 
+      <!-- Configuration values also back URL parameters and keyboard actions. -->
       <aside class="controls" aria-labelledby="controls-title">
         <div class="section-label">Parametri della performance</div>
         <h2 id="controls-title">Configura il segnale</h2>
@@ -89,6 +93,7 @@
       </aside>
     </section>
 
+    <!-- Reference copy for the broader project interface. -->
     <section class="sequence" aria-label="Fasi del segnale">
       <article><span class="step-number">01</span><div><h3>Emissione</h3><p>Un satellite trasmette un segnale con il proprio tempo.</p></div></article>
       <article><span class="step-number">02</span><div><h3>Attraversamento</h3><p>Ionosfera e atmosfera neutra ritardano il segnale.</p></div></article>
@@ -102,17 +107,19 @@
     </p>
   </main>
 
+  <!-- Load the orbit engine and embedded data before the renderers. -->
   <script src="vendor/satellite.min.js" defer></script>
   <script src="data/gnss_satellites.js" defer></script>
   <script src="data/earth_observation_satellites.js" defer></script>
   <script src="data/landsat-8-new-york.js" defer></script>
   <script src="data/permission-notification.js" defer></script>
   <script src="data/natural-earth-land.js" defer></script>
-  <script src="field.js?v=scene-driven-sound" defer></script>
   <script src="data/blue-marble.js" defer></script>
   <script src="data/barnard-ortho.js" defer></script>
   <script src="data/barnard-water.js" defer></script>
-  <script src="sequence.js?v=scene-driven-sound" defer></script>
-  <script src="script.js?v=scene-driven-sound" defer></script>
+  <!-- Deferred scripts run in order, with the playback controller last. -->
+  <script src="field.js?v=code-cleanup" defer></script>
+  <script src="sequence.js?v=code-cleanup" defer></script>
+  <script src="script.js?v=code-cleanup" defer></script>
 </body>
 </html>

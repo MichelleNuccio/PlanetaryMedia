@@ -1,3 +1,6 @@
+# Finder metadata and local Python environments.
 .DS_Store
 .venv/
+
+# Local video exports.
 /esportazioni/*.mp4

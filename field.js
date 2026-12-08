@@ -1,4 +1,5 @@
 window.signalField = (() => {
+  // GPS L1 carrier in hertz and speed of light in kilometers per second.
   const c = 299792.458;
   const carrier = 1575420000;
   // Milstein Center building reference point, above Barnard's Movement Lab (LL020).
@@ -13,12 +14,14 @@ window.signalField = (() => {
     return t * t * (3 - 2 * t);
   };
 
+  // Hash integer seeds so particle positions and audio noise are repeatable.
   function random(n) {
     let hash = Math.imul(n ^ 214013, 0x85ebca6b);
     hash = Math.imul(hash ^ (hash >>> 15), 0xc2b2ae35);
     return ((hash ^ (hash >>> 13)) >>> 0) / 4294967296;
   }
 
+  // Build a local east, north, and up basis at the receiver.
   const east = [-Math.sin(site.longitude), Math.cos(site.longitude), 0];
   const north = [-Math.sin(site.latitude) * Math.cos(site.longitude),
     -Math.sin(site.latitude) * Math.sin(site.longitude), Math.cos(site.latitude)];
@@ -26,6 +29,7 @@ window.signalField = (() => {
     Math.cos(site.latitude) * Math.sin(site.longitude), Math.sin(site.latitude)];
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
+  // Rotate Earth-fixed coordinates into the local scene and apply the display radius.
   function worldPosition(ecf, radius) {
     const vector = [ecf.x, ecf.y, ecf.z];
     const scale = radius / Math.hypot(...vector);
@@ -38,6 +42,7 @@ window.signalField = (() => {
   const stationEcf = window.satellite.geodeticToEcf(site);
   const receiver = worldPosition(stationEcf, 1);
 
+  // Derive look angles, travel delay, and geometric Doppler from an orbital sample.
   function signal(satellite, orbit) {
     const { ecf, velocity } = satellite.position;
     const look = orbit.ecfToLookAngles(site, ecf);
@@ -54,6 +59,7 @@ window.signalField = (() => {
     };
   }
 
+  // Read the bit-packed Natural Earth grid in the original geographic frame.
   const landBits = atob(window.naturalEarthLandBits || "");
 
   function isContinental(x, y, z) {
@@ -68,6 +74,7 @@ window.signalField = (() => {
     return (landBits.charCodeAt(bit >> 3) & (1 << (bit & 7))) !== 0;
   }
 
+  // Generate persistent atmosphere samples and group them by visual intensity.
   const groups = Array.from({ length: 8 }, () => []);
   const globalCount = 68000;
   const localCount = 56000;
@@ -94,6 +101,7 @@ window.signalField = (() => {
     groups[band].push([x * radius, y * radius, z * radius, ink, height, local, random(seed + 4), land]);
   }
 
+  // Build the projection and occlusion tests for the current camera position.
   function camera(w, h, radius, ingress, verticalOffset = 0, zoom = 1, rotation = null) {
     const depth = mix(4.55, 1.10, ingress);
     const eyeY = -.86 * ingress;
@@ -140,10 +148,12 @@ window.signalField = (() => {
   const responseDuration = .80;
   const voiceCount = 6;
 
+  // Shape the leading impulse and trailing decay of each wave.
   function envelope(age) {
     return smooth(age / .17) * (1 - smooth((age - .17) / .40));
   }
 
+  // Assign the signal a voice and offset its onset by the geometric delay.
   function makeWave(reading, time, voice) {
     const length = Math.hypot(...reading.world);
     const origin = reading.world.map((value) => value / length);
@@ -152,11 +162,13 @@ window.signalField = (() => {
       strength: mix(.38, 1, Math.sin(reading.elevation)) * Math.min(1, (20200 / reading.range) ** 2) };
   }
 
+  // Combine chord distance and altitude into a visual propagation delay.
   function travelTime(chord, altitude) {
     // A chord fixes an angular front on every concentric shell; altitude adds an inward transit time.
     return chord / surfaceSpeed + (outerAltitude - altitude) * radialDelay;
   }
 
+  // Displace and project the shared particle field as GPS waves pass through it.
   function drawVolume(ctx, view, t, alpha, ingress, active, config, continents = 0, atmosphereOpacity = 1) {
     const entry = smooth((ingress - .08) / .92);
     const orbitAngle = (t - 7) * tau / 18;
@@ -257,6 +269,7 @@ window.signalField = (() => {
     ctx.restore();
   }
 
+  // Place the blue marker at the projected receiver position.
   function drawReceiver(ctx, view, opacity, radius) {
     const position = view.project(...receiver);
     if (position && opacity > 0 && !view.occulted(...receiver)) {
@@ -274,6 +287,7 @@ window.signalField = (() => {
   let muted = true;
   let recordingOutput;
 
+  // Build the voice, score, and wind nodes once and route them to the monitor.
   function enableAudio() {
     if (!audio) {
       const Audio = window.AudioContext || window.webkitAudioContext;
@@ -332,6 +346,7 @@ window.signalField = (() => {
     return audio.context.state === "running" ? Promise.resolve() : audio.context.resume();
   }
 
+  // Capture the master mix before the preview speaker’s mute control.
   async function startRecordingAudio() {
     const resumed = enableAudio();
     if (!audio) throw new Error("Web Audio non disponibile.");
@@ -342,6 +357,7 @@ window.signalField = (() => {
     return recordingOutput.stream;
   }
 
+  // Disconnect the capture destination and stop its tracks.
   function stopRecordingAudio() {
     if (recordingOutput) {
       audio.master.disconnect(recordingOutput);
@@ -350,10 +366,12 @@ window.signalField = (() => {
     }
   }
 
+  // Keep the mix active whenever preview or recording needs it.
   function audioActive() {
     return !muted || !!recordingOutput;
   }
 
+  // Apply mute to the speaker output and resume Web Audio when needed.
   function toggleMute() {
     muted = !muted;
     if (!muted) enableAudio()?.catch(console.error);
@@ -364,6 +382,7 @@ window.signalField = (() => {
     return muted;
   }
 
+  // Map GPS wave envelopes, image samples, and score values to the audio nodes.
   function sonify(waves, t, active, imageReading, scoreReading) {
     if (!audio) return;
     if (!active) stopBeeps();
@@ -400,6 +419,7 @@ window.signalField = (() => {
     });
   }
 
+  // Cancel queued interface sounds when playback stops or seeks.
   function stopBeeps() {
     const now = audio.context.currentTime;
     for (const { source, level } of audio.beeps) {
@@ -410,6 +430,7 @@ window.signalField = (() => {
     audio.beeps.clear();
   }
 
+  // Synthesize one deterministic notification chirp per satellite.
   function clickBuffer(context, id) {
     const rate = context.sampleRate;
     const spacing = .008 + (id % 5) * .00085;
@@ -434,6 +455,7 @@ window.signalField = (() => {
     return buffer;
   }
 
+  // Route one scheduled sound through gain and stereo pan to the master.
   function playInterfaceSound(buffer, offset, volume, stereo) {
     if (!buffer || !audioActive() || !audio || audio.context.state !== "running") return false;
     const { context, master } = audio;
@@ -457,6 +479,7 @@ window.signalField = (() => {
     return true;
   }
 
+  // Cache chirps by catalog identifier for successive plays.
   function appearanceBeep(id, offset) {
     if (!audioActive() || !audio || audio.context.state !== "running") return false;
     const { context, beepBuffers } = audio;
@@ -464,10 +487,12 @@ window.signalField = (() => {
     return playInterfaceSound(beepBuffers.get(id), offset, .29, (id % 11 - 5) * .09);
   }
 
+  // Play the decoded sample with the staged permission prompt.
   function permissionNotification(offset) {
     return playInterfaceSound(audio?.permissionTone, offset, .70, 0);
   }
 
+  // Reuse five short click variants for the closing caption.
   function typingClick(index, offset) {
     if (!audioActive() || !audio || audio.context.state !== "running") return false;
     const { context, keyClicks } = audio;

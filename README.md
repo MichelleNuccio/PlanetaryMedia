@@ -11,15 +11,14 @@ Questi due MP4 sono esportazioni locali.
 - [Master MP4 verticale 2000 × 4000](<esportazioni/Looking Up - Searching for a Signal - Scene Sync - 2000x4000.mp4>)
 - [Instagram Reels MP4 1080 × 1920](<esportazioni/Looking Up - Instagram Reels - 1080x1920.mp4>)
 
-L’[anteprima](index.html) usa i dati in `data/` e le librerie in `vendor/`. I prototipi, i confronti visivi e il visualizzatore Python si trovano in [archivio/](archivio/).
+L’[anteprima](index.html) usa i dati in `data/` e le librerie in `vendor/`.
 
-### Atto I · Studi atmosferici
+### Struttura del codice
 
-Apri [act-i.html](archivio/atto-i/act-i.html) per il prototipo dal secondo 17 al secondo 40. I pulsanti **Sfera**, **Ingresso** e **Sezione** portano rispettivamente a 0:25, 0:33 e 0:40. Il pannello resta fuori dall’inquadratura. Gli studi statici sono in formato PNG da 2000 × 4000 px. [Sfera](archivio/atto-i/studi-atto-i/atmosfera-sfera.png) · [Sezione](archivio/atto-i/studi-atto-i/atmosfera-sezione.png)
-
-Il prototipo usa una sola geometria Three.js con 830.000 campioni persistenti. Il nucleo è vuoto. Le quote sono normalizzate al raggio della sfera e amplificate per la composizione. La densità di base usa una legge di potenza e lo shader GLSL modula le particelle con quota, profondità e posizione. È uno studio procedurale di materia e scala. La camera segue una curva continua in tre dimensioni. Posizione, orientamento e campo visivo sono funzioni dello stesso tempo assoluto. Gli spostamenti delle particelle non richiedono aggiornamenti individuali in JavaScript.
-
-Il CSV del progetto contiene 155 schede GP/OMM, di cui 32 GPS con stato operativo `+` nello snapshot, e gli identificativi necessari per la successiva propagazione SGP4. Mancano lo stato di trasmissione L1/L2/L5 per satellite, le misure di intensità ricevuta e i profili atmosferici misurati. Per l’approvazione sono pronti il volume e il movimento di camera. L’integrazione orbitale, la sonificazione e il montaggio dell’intero Atto I appartengono alla fase successiva.
+- `index.html` carica i dati locali e definisce l’anteprima. `style.css` gestisce l’inquadratura e la timeline.
+- `script.js` coordina la riproduzione, le orbite e la registrazione.
+- `field.js` gestisce il volume atmosferico, le onde GPS e il mix audio.
+- `sequence.js` gestisce il flusso binario Landsat, il globo a frammenti e lo zoom finale.
 
 ### Avvio e registrazione
 
@@ -53,11 +52,3 @@ La ricerca di Tiziana Alocci sulla traduzione dei fenomeni intangibili orienta i
 - [Landsat 8 USGS](https://www.usgs.gov/landsat-missions/landsat-8) e [collegamento con le stazioni di terra](https://www.usgs.gov/landsat-missions/landsat-data-space-earth).
 - L’immagine Landsat 8 di New York in falsi colori è di Michala Garrison, NASA Earth Observatory, su dati USGS. [Chilled New York City](https://science.nasa.gov/earth/earth-observatory/chilled-new-york-city/).
 - [Movement Lab del Milstein Center](https://movement.barnard.edu/using-our-space).
-
-### Globo GNSS 3D in Python
-
-`gnss_globe_3d.py` propaga con SGP4 i 155 elementi OMM del CSV e mostra un globo 3D interattivo con i satelliti alle distanze orbitali reali. I colori distinguono le costellazioni; le forme distinguono gli stati operativi. I dati sono convertiti dal sistema TEME a ECEF usando GMST, con UT1 approssimato a UTC.
-
-Installa le dipendenze con `python3 -m pip install -r archivio/globo-gnss/requirements-gnss-globe.txt`, poi esegui `python3 archivio/globo-gnss/gnss_globe_3d.py`. La finestra Matplotlib può essere ruotata con il mouse. Al primo avvio Cartopy scarica la mappa terrestre Natural Earth a bassa risoluzione; serve una connessione internet. Per esportare una PNG usa `--save gnss_satellites_3d.png`; per un istante preciso usa `--time 2026-12-06T22:00:00Z`. `--operational-only` esclude riserve e spare.
-
-Le orbite sono stime GP/OMM propagate all'istante scelto, non telemetria GNSS in tempo reale. La precisione dipende anche dall'età degli elementi e dalla conversione TEME/ECEF semplificata.

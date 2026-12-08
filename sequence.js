@@ -1,4 +1,5 @@
 window.performanceSequence = (() => {
+  // Load the local images used by the fragment globe and binary stream.
   const turn = Math.PI * 2;
   const landsatImage = new Image();
   landsatImage.src = window.landsatNewYorkImage;
@@ -11,18 +12,21 @@ window.performanceSequence = (() => {
   };
   const mix = (a, b, t) => a + (b - a) * t;
 
+  // Hash a seed to keep texture and particle placement stable across seeks.
   function noise(index) {
     let hash = Math.imul(index ^ 0x632be59b, 0x9e3779b1);
     hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b);
     return ((hash ^ (hash >>> 13)) >>> 0) / 4294967296;
   }
 
+  // Create the square canvas used to sample the Landsat image.
   function texture(size) {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = size;
     return canvas;
   }
 
+  // Set scene cues and share caption timing between the text and typing sounds.
   let raster;
   const columns = 96;
   const scanStart = 84;
@@ -41,6 +45,7 @@ window.performanceSequence = (() => {
   let globeTiles;
   let collageImage;
 
+  // Cache latitude-band tiles, then project and depth-sort them each frame.
   function drawFragmentGlobe(ctx, view, t, field) {
     if (!worldImage.naturalWidth) return;
     if (!globeTiles) {
@@ -113,6 +118,7 @@ window.performanceSequence = (() => {
     field.drawReceiver(ctx, view, fade * assembly, 1.55);
   }
 
+  // Convert Landsat pixels into a cached 96 × 96 grid of luminance bytes.
   function imageData() {
     if (raster || !landsatImage.complete || !landsatImage.naturalWidth) return raster;
     const samplingCanvas = texture(columns);
@@ -126,6 +132,7 @@ window.performanceSequence = (() => {
     return raster;
   }
 
+  // Read the grid in scan order and derive controls for the soundtrack.
   function imageReading(t) {
     if (t < scanStart || t >= captionStart) return null;
     const samples = imageData();
@@ -144,6 +151,7 @@ window.performanceSequence = (() => {
     return { luma: luma / columns, density: density / (8 * columns), pan: luma ? weight / luma : 0, envelope };
   }
 
+  // Draw the bits of the source bytes as a falling particle stream.
   function drawBinaryRain(ctx, view, elapsed, duration, ingress) {
     const samples = imageData();
     const opacity = ease(elapsed / 1.8) * ease((duration - elapsed) / 1.35);
@@ -193,6 +201,7 @@ window.performanceSequence = (() => {
   const particleSettleTime = .42;
   const particleArrivalWindow = mapStepDuration - particleSettleTime;
   const mapWidths = [12000, 7600, 4400, 2450, 1350, 720, 370, 190];
+  // Load the fixed map views centered on the receiver.
   const mapImages = (window.barnardOrtho || []).map((src) => {
     const image = new Image();
     image.src = src;
@@ -200,6 +209,7 @@ window.performanceSequence = (() => {
   });
   const mapLevels = [];
 
+  // Derive the sound of the binary stream from its scan position.
   function binarySound(elapsed) {
     const bytes = imageData();
     if (!bytes) return 0;
@@ -208,6 +218,7 @@ window.performanceSequence = (() => {
     return bit ? Math.exp(-5 * (elapsed * 13 % 1)) : 0;
   }
 
+  // Shape the sound envelope of each map zoom step.
   function mapSound(t) {
     const elapsed = Math.max(0, t - mapStart);
     const index = Math.min(mapWidths.length - 1, Math.floor(elapsed / mapStepDuration));
@@ -218,6 +229,8 @@ window.performanceSequence = (() => {
     const grain = noise(Math.floor(phase) + index * 53);
     return { index, gathering, tick: gathering * grain * Math.exp(-7 * (phase % 1)) };
   }
+
+  // Sample the imagery and water mask into a repeatable particle layer.
   function mapLevel(index) {
     if (mapLevels[index]) return mapLevels[index];
     const image = mapImages[index];
@@ -284,6 +297,7 @@ window.performanceSequence = (() => {
     return level;
   }
 
+  // Cache settled particles and rebuild the layer after backwards seeks.
   function paintMapParticles(level, count) {
     const { surface, ink, particles } = level;
     if (count < level.drawn) {
@@ -301,6 +315,7 @@ window.performanceSequence = (() => {
     level.drawn = count;
   }
 
+  // Blend adjacent map scales and animate the arrival of particles.
   function drawMap(ctx, w, h, t) {
     const elapsed = t - mapStart;
     const visibility = 1 - ease((t - 148.35) / .65);
@@ -390,6 +405,7 @@ window.performanceSequence = (() => {
     ctx.restore();
   }
 
+  // Reveal the final title and coordinates on the typing cue.
   function drawLocationCaption(ctx, w, h, t) {
     const typingTime = t - captionStart;
     if (typingTime < 0 || t >= 149) return;

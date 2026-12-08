@@ -1,4 +1,5 @@
 (() => {
+  // Preview and recording share a logical 400 × 800 drawing area.
   const canvas = document.querySelector("#signal-canvas");
   const ctx = canvas.getContext("2d");
   const recordingCanvas = document.querySelector("#recording-canvas");
@@ -6,6 +7,7 @@
   const recordingWidth = 400;
   const recordingHeight = 800;
   recordingContext.scale(recordingCanvas.width / recordingWidth, recordingCanvas.height / recordingHeight);
+  // These controls also define the parameters accepted in shared URLs.
   const fields = {
     constellation: document.querySelector("#constellation"),
     ionosphere: document.querySelector("#ionosphere"),
@@ -22,6 +24,7 @@
   const sequence = window.performanceSequence;
   const field = window.signalField;
   const soundToggle = document.querySelector("#sound-toggle");
+  // Scene cues are in playback seconds; the orbital clock runs faster.
   const orbitalMillisecondsPerSecond = 120 * 60 * 1000;
   const closeupOrbitalMillisecondsPerSecond = 90 * 60 * 1000;
   const satelliteOrbitStart = 6;
@@ -52,6 +55,7 @@
   const satelliteRevealDuration = 2.8;
   const gnssAltitudeScale = .0017;
   const earthObservationAltitudeScale = .02;
+  // Validate the local snapshots before converting their OMM records for SGP4.
   const orbitEngine = window.satellite;
   if (!orbitEngine || typeof orbitEngine.json2satrec !== "function") {
     message.textContent = "Propagatore orbitale SGP4 non caricato: controlla vendor/satellite.min.js.";
@@ -92,25 +96,28 @@
   const earthObservationSatellites = earthObservationData.map((record) => {
     const catalogId = Number(record.NORAD_CAT_ID);
     const launchYear = Number(String(record.OBJECT_ID).slice(0, 4));
-    if (!Number.isInteger(catalogId) || !Number.isInteger(launchYear) || !record.EPOCH || !record.OBJECT_NAME) {
+    const { OBJECT_NAME: name, ...ommRecord } = record;
+    if (!Number.isInteger(catalogId) || !Number.isInteger(launchYear) || !record.EPOCH || !name) {
       message.textContent = `Record di osservazione terrestre non valido per il catalogo NORAD ${record.NORAD_CAT_ID}.`;
       throw new Error(message.textContent);
     }
     const epoch = record.EPOCH.endsWith("Z") ? record.EPOCH : `${record.EPOCH}Z`;
-    const { OBJECT_NAME: name, ...ommRecord } = record;
     const satrec = orbitEngine.json2satrec({ ...ommRecord, EPOCH: epoch });
-    return { launchYear, catalogId, name, satrec };
+    return { launchYear, catalogId, satrec };
   });
   earthObservationSatellites.sort((a, b) => a.launchYear - b.launchYear || a.catalogId - b.catalogId);
+  // Anchor playback to the newest GNSS element epoch for repeatable renders.
   const orbitalEpoch = new Date(Math.max(...satelliteData.map(({ EPOCH }) => Date.parse(`${EPOCH.replace(/Z$/, "")}Z`))));
   const gpsSatellites = satellites.filter(({ constellation, operationalStatus }) =>
     constellation === "GPS" && operationalStatus === "+"
   );
+  // Reuse propagation results when both canvases render the same instant.
   const satellitePositionEpochs = new WeakMap();
   const state = {
     startedAt: null,
     progress: 0,
     recording: false,
+    recordingCancelled: false,
     recorder: null,
     previewAudioChosen: false,
     waves: [],
@@ -126,7 +133,8 @@
     };
   }
 
-  function updateSatellitePositions(satelliteSet, date = new Date(), altitudeScale = gnssAltitudeScale) {
+  // Convert SGP4 positions and velocities to the rotating Earth frame.
+  function updateSatellitePositions(satelliteSet, date, altitudeScale = gnssAltitudeScale) {
     const timestamp = date.getTime();
     if (satellitePositionEpochs.get(satelliteSet) === timestamp) return;
 
@@ -143,6 +151,7 @@
       const positionEcf = orbitEngine.eciToEcf(positionEci, gmst);
       const geodetic = orbitEngine.eciToGeodetic(positionEci, gmst);
       const velocity = orbitEngine.eciToEcf(propagated.velocity, gmst);
+      // Account for Earth rotation when converting velocity for the Doppler calculation.
       const earthRate = 7.292115e-5;
       velocity.x += earthRate * positionEcf.y;
       velocity.y -= earthRate * positionEcf.x;
@@ -153,6 +162,7 @@
     satellitePositionEpochs.set(satelliteSet, timestamp);
   }
 
+  // Refresh the parameter readouts and redraw a paused scene.
   function updateLabels() {
     ["ionosphere", "troposphere", "noise"].forEach((key) => {
       document.querySelector(`#${key}-value`).value = `${fields[key].value}%`;
@@ -161,6 +171,7 @@
     draw();
   }
 
+  // Scale the preview backing buffer for the display pixel density.
   function resizeCanvas() {
     const rect = canvas.getBoundingClientRect();
     const scale = Math.min(window.devicePixelRatio || 1, 2);
@@ -170,6 +181,7 @@
     draw();
   }
 
+  // Draw the location marker in the canvas so it also appears in exports.
   function drawLocationMarker(drawCtx, x, y, alpha, scale = 1) {
     drawCtx.save();
     drawCtx.globalAlpha = alpha;
@@ -189,6 +201,7 @@
     drawCtx.restore();
   }
 
+  // Integrate the change in orbital playback speed through the close-up.
   function orbitalDate(elapsed) {
     const before = Math.min(elapsed, closeupStart);
     const closeupElapsed = Math.max(0, elapsed - closeupStart);
@@ -202,6 +215,7 @@
       - deceleration * rateDifference + afterRamp * closeupOrbitalMillisecondsPerSecond);
   }
 
+  // Interpolate the apparent globe size across both camera moves.
   function globeRadiusRatio(elapsed) {
     const opening = sequence.ease((elapsed - globeZoomStart) / globeZoomDuration);
     const closeup = sequence.ease((elapsed - closeupStart) / closeupDuration);
@@ -209,6 +223,7 @@
       + (closeupGlobeRadiusRatio - finalGlobeRadiusRatio) * closeup;
   }
 
+  // Compute camera entry and exit from absolute playback time.
   function ingressAt(elapsed) {
     const firstSection = sequence.ease((elapsed - 16) / 11)
       * (1 - sequence.ease((elapsed - sectionExitStart) / sectionExitDuration));
@@ -216,11 +231,13 @@
     return Math.max(firstSection, binarySection);
   }
 
+  // Blend into the framing used for the binary stream.
   function binaryEntryAt(elapsed) {
     return sequence.ease((elapsed - binarySectionStart) / (binaryTransitionEnd - binarySectionStart))
       * (1 - pullbackAt(elapsed));
   }
 
+  // Ease the camera back out after the binary stream.
   function pullbackAt(elapsed) {
     return sequence.ease((elapsed - binarySectionEnd) / pullbackDuration);
   }
@@ -228,12 +245,14 @@
   const globeTurnDuration = sequence.scanStart - binarySectionEnd - 1;
   const secondTurnEnd = sequence.scanStart + globeTurnDuration;
 
+  // Map the final globe sequence to two complete rotations.
   function globeTurnsAt(elapsed) {
     const time = Math.max(0, elapsed - binarySectionEnd);
     const accelerationTime = Math.min(time, 2);
     return (time - accelerationTime + accelerationTime ** 2 / 4) / globeTurnDuration;
   }
 
+  // Derive the ambient score controls from the current scene.
   function scoreAt(t) {
     const ease = sequence.ease;
     const interval = (start, end, attack, release) => ease((t - start) / attack) * (1 - ease((t - end + release) / release));
@@ -262,6 +281,7 @@
   }
 
   const appearanceSchedules = new Map();
+  // Schedule orbit reveals in launch-year and catalog order.
   function appearances(constellation) {
     if (appearanceSchedules.has(constellation)) return appearanceSchedules.get(constellation);
     const gnss = satellites.filter((satellite) => satellite.constellation === constellation)
@@ -280,6 +300,7 @@
   }
 
   let passageSchedule;
+  // Build the GPS wave schedule from propagated passes.
   function passages() {
     if (passageSchedule) return passageSchedule;
     passageSchedule = [];
@@ -315,6 +336,7 @@
     return passageSchedule;
   }
 
+  // Cache sampled orbit positions for the trailing paths.
   function orbitHistory(satellite, date, altitudeScale) {
     const interval = 6 * 60 * 1000;
     const timestamp = Math.floor(date.getTime() / interval) * interval;
@@ -333,6 +355,7 @@
     return samples;
   }
 
+  // Layer the visible trails and satellite identifiers over the particle field.
   function drawOrbits(ctx, view, elapsed, ingress, date) {
     if (elapsed <= globeZoomEnd) return;
     const visible = appearances(fields.constellation.value).filter(({ time }) => elapsed >= time);
@@ -394,6 +417,7 @@
     ctx.restore();
   }
 
+  // Paint the staged permission request directly into the frame.
   function drawPermissionPrompt(ctx, width, height, elapsed) {
     const cardWidth = Math.min(338, width - 32);
     const cardHeight = 130;
@@ -448,6 +472,7 @@
     ctx.restore();
   }
 
+  // Render the scene at the current playhead using either canvas context.
   function draw(drawCtx = ctx) {
     const width = recordingWidth;
     const height = recordingHeight;
@@ -517,12 +542,15 @@
     if (elapsed >= permissionStart && elapsed < globeStart) drawPermissionPrompt(drawCtx, width, height, elapsed);
   }
 
+  // Keep the interface status, clock, and playback controls in sync.
   function setStatus(status) {
     document.querySelector("#scene-status").textContent = status;
   }
 
   function updateClock() {
-    const seconds = Math.floor(state.progress * currentConfig().duration);
+    const { duration } = currentConfig();
+    // Allow for floating-point error when normalized slider values round-trip to seconds.
+    const seconds = Math.floor(state.progress * duration + Number.EPSILON * duration);
     const minutes = Math.floor(seconds / 60);
     const remainder = seconds % 60;
     const timecode = `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
@@ -544,6 +572,7 @@
     timelineSlider.value = seconds.toFixed(1);
   }
 
+  // Schedule short audio cues ahead of each frame on the Web Audio clock.
   function scheduleBeeps(elapsed) {
     const horizon = elapsed + .30;
     let nextOffset = 0;
@@ -566,6 +595,7 @@
     state.beepThrough = horizon;
   }
 
+  // Advance playback, update the mix, and render the recording when active.
   function animate(now) {
     if (state.startedAt !== null) {
       const duration = currentConfig().duration;
@@ -590,6 +620,7 @@
     requestAnimationFrame(animate);
   }
 
+  // Set the playback clock from the requested seek position.
   function startPerformance(startAtSeconds = 0) {
     field.sonify([], 0, false);
     state.progress = startAtSeconds / currentConfig().duration;
@@ -605,6 +636,7 @@
     if (state.recording) draw(recordingContext);
   }
 
+  // Restore supported parameters and clear legacy location parameters.
   function loadFromUrl() {
     const url = new URL(location.href);
     const params = url.searchParams;
@@ -626,8 +658,7 @@
     });
   }
 
-  Object.values(fields).forEach((field) => field.addEventListener("input", updateLabels));
-  window.addEventListener("resize", resizeCanvas);
+  // Track the user’s audio choice so playback respects an explicit mute.
   function togglePreviewSound() {
     state.previewAudioChosen = true;
     const muted = field.toggleMute();
@@ -641,11 +672,7 @@
     if (!state.previewAudioChosen) togglePreviewSound();
   }
 
-  playButton.addEventListener("click", () => {
-    if (state.recording) return;
-    enableSoundOnFirstPlay();
-    startPerformance();
-  });
+  // Pause in place or resume from the current slider position.
   function togglePreview() {
     if (state.recording) return;
     if (state.startedAt === null) {
@@ -658,6 +685,14 @@
     }
   }
 
+  // Bind parameter, playback, and keyboard controls.
+  Object.values(fields).forEach((input) => input.addEventListener("input", updateLabels));
+  window.addEventListener("resize", resizeCanvas);
+  playButton.addEventListener("click", () => {
+    if (state.recording) return;
+    enableSoundOnFirstPlay();
+    startPerformance();
+  });
   soundToggle.addEventListener("click", () => {
     const muted = togglePreviewSound();
     if (state.recording) return;
@@ -681,6 +716,7 @@
       document.querySelector("#reset-button").click();
     }
   });
+  // Seeking pauses the preview and refreshes the frame immediately.
   timelineSlider.addEventListener("input", () => {
     if (state.recording) {
       updateTimeline();
@@ -711,6 +747,7 @@
     draw();
   });
 
+  // Serialize the current parameters into a shareable URL.
   document.querySelector("#share-button").addEventListener("click", async () => {
     const url = new URL(location.href);
     Object.entries(currentConfig()).forEach(([key, value]) => url.searchParams.set(key, String(value)));
@@ -722,6 +759,7 @@
     }
   });
 
+  // Combine the high-resolution canvas stream with the Web Audio mix.
   recordButton.addEventListener("click", async () => {
     if (state.recording || recordButton.disabled) return;
     if (!("MediaRecorder" in window) || !recordingCanvas.captureStream) {
@@ -756,6 +794,7 @@
     state.recorder.addEventListener("dataavailable", (event) => {
       if (event.data.size) chunks.push(event.data);
     });
+    // Release capture resources before handling cancellation or saving the WebM.
     state.recorder.addEventListener("stop", () => {
       stream.getTracks().forEach((track) => track.stop());
       field.stopRecordingAudio();
@@ -788,6 +827,7 @@
     startPerformance();
   });
 
+  // Initialize the first frame and start the animation loop.
   loadFromUrl();
   updateLabels();
   resizeCanvas();
